@@ -161,5 +161,31 @@ std::expected<std::string, Error> GenerateP2WPKHAddress(const std::vector<uint8_
     return address;
 }
 
+std::expected<std::string, Error> EncodeBase58CheckSafe(const std::vector<uint8_t>& data) {
+    if (data.empty()) {
+        return std::unexpected(Error{ErrorCode::EmptyData, "Cannot Base58Check encode empty data"});
+    }
+
+    std::string encoded = ::EncodeBase58Check(data);  // call internal
+    if (encoded.empty()) {
+        return std::unexpected(Error{ErrorCode::Base58CheckEncodingFailed, "Base58Check encoding failed"});
+    }
+
+    return encoded;
+}
+
+std::expected<std::vector<uint8_t>, Error> DecodeBase58CheckSafe(const std::string& input, size_t maxOutputLen) {
+    if (input.empty()) {
+        return std::unexpected(Error{ErrorCode::EmptyData, "Cannot Base58Check decode empty input"});
+    }
+
+    std::vector<uint8_t> decoded;
+    if (!::DecodeBase58Check(input.c_str(), decoded, static_cast<int>(maxOutputLen))) {
+        return std::unexpected(Error{ErrorCode::Base58CheckDecodingFailed, "Base58Check decoding failed"});
+    }
+
+    return decoded;
+}
+
 } 
 

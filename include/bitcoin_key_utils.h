@@ -78,5 +78,21 @@ std::expected<std::string, Error> GenerateP2PKHAddress(const std::vector<uint8_t
  */
 std::expected<std::string, Error> GenerateP2WPKHAddress(const std::vector<uint8_t>& pubKeyHash, std::string_view hrp =Constants::Bech32MainnetHRP);
 
+
+/**
+ * @brief Encode binary data into Base58Check format (safe wrapper).
+ * @param data Binary data to encode.
+ * @return Base58Check-encoded string if successful, otherwise Error.
+ */
+std::expected<std::string, Error> EncodeBase58CheckSafe(const std::vector<uint8_t>& data);
+
+/**
+ * @brief Decode a Base58Check-encoded string into binary data (safe wrapper).
+ * @param input Base58Check string to decode.
+ * @param maxOutputLen Optional maximum output length for decoded data.
+ * @return Decoded binary data if successful, otherwise Error.
+ */
+std::expected<std::vector<uint8_t>, Error> DecodeBase58CheckSafe(const std::string& input, size_t maxOutputLen = 128);
+
 }
 
