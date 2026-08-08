@@ -1,4 +1,5 @@
 #include "bitcoin_key_utils.h"
+#include <secp256k1_wrapper.h>
 #include <cstring>
 #include <stdexcept>
 #include "base58.h"
@@ -9,19 +10,45 @@
 
 namespace BitcoinKeyUtils {
 
-std::expected<std::string, Error> EncodeWIF(const std::vector<uint8_t>& privateKey,bool compressed) {
+namespace {
+// Valid iff non-zero and < curve order n; callers guarantee key.size() == 32
+bool IsValidPrivateKey(std::span<const uint8_t> key) {
+    return secp256k1_wrapper_verify_privkey(key.data()) == 0;
+}
+
+// Wipes the guarded buffer on scope exit, including early error returns.
+// Covers only the buffer the reference names at destruction time: growth
+// reallocations orphan unwiped memory (reserve up front where the size is
+// known), and callee-internal buffers (DecodeBase58Check, EncodeBase58Check,
+// bech32::Encode) are not scrubbed.
+struct SecretWiper {
+    SecretBytes& buf;
+    explicit SecretWiper(SecretBytes& b) : buf(b) {}
+    SecretWiper(const SecretWiper&) = delete;
+    SecretWiper& operator=(const SecretWiper&) = delete;
+    ~SecretWiper() {
+        if (!buf.empty()) secp256k1_wrapper_memzero(buf.data(), buf.size());
+    }
+};
+}
+
+std::expected<SecretString, Error> EncodeWIF(std::span<const uint8_t> privateKey) {
     if (privateKey.size() != Constants::PrivateKeySize) {
         return std::unexpected(Error{ErrorCode::InvalidPrivateKeySize, "Invalid private key size for WIF encoding: " + std::to_string(privateKey.size()) +", expected: " + std::to_string(Constants::PrivateKeySize)});
     }
 
-    std::vector<uint8_t> data;
-    data.push_back(Constants::MainNet);
-    data.insert(data.end(), privateKey.begin(), privateKey.end());
-    if (compressed) {
-        data.push_back(Constants::CompressMagic);
+    if (!IsValidPrivateKey(privateKey)) {
+        return std::unexpected(Error{ErrorCode::InvalidPrivateKeyValue, "Private key out of range: must be in [1, n-1]"});
     }
 
-    std::string wifString = EncodeBase58Check(data);
+    SecretBytes data;
+    data.reserve(Constants::WIFPayloadCompressed);
+    SecretWiper dataWiper{data};
+    data.push_back(Constants::WIFVersionMainnet);
+    data.insert(data.end(), privateKey.begin(), privateKey.end());
+    data.push_back(Constants::CompressMagic);
+
+    SecretString wifString = EncodeBase58Check(data);
     if (wifString.empty()) {
         return std::unexpected(Error{ErrorCode::Base58CheckEncodingFailed, "Base58Check encoding fail !"});
     }
@@ -29,47 +56,56 @@ std::expected<std::string, Error> EncodeWIF(const std::vector<uint8_t>& privateK
     return wifString;
 }
 
-std::expected<std::pair<std::vector<uint8_t>, bool>, Error> DecodeWIF(const std::string& wifString) {
-    std::vector<uint8_t> decoded;
-    constexpr int max_ret_len = Constants::PrivateKeySize + 5;
+std::expected<DecodedWIF, Error> DecodeWIF(const SecretString& wifString) {
+    // No reserve: DecodeBase58Check sizes the buffer internally, so the guard
+    // covers the final buffer only
+    SecretBytes decoded;
+    SecretWiper decodedWiper{decoded};
+    // Cap on the payload after DecodeBase58Check strips the checksum
+    constexpr int max_ret_len = Constants::WIFPayloadCompressed;
 
-    if (!DecodeBase58Check(wifString.c_str(), decoded, max_ret_len)) {
+    if (!DecodeBase58Check(wifString, decoded, max_ret_len)) {
         return std::unexpected(Error{ErrorCode::Base58CheckDecodingFailed, "Base58Check decoding failed"});
     }
 
-    if (decoded.size() < Constants::PrivateKeySize + 1) {
-        return std::unexpected(Error{ErrorCode::InvalidWIFLength, 
-            "Invalid WIF decoded length: " + std::to_string(decoded.size()) + 
-            ", expected at least: " + std::to_string(Constants::PrivateKeySize + 1)});
+    if (decoded.size() < Constants::WIFPayloadUncompressed) {
+        return std::unexpected(Error{ErrorCode::InvalidWIFLength,
+            "Invalid WIF decoded length: " + std::to_string(decoded.size()) +
+            ", expected at least: " + std::to_string(Constants::WIFPayloadUncompressed)});
     }
 
-    if (decoded[0] != Constants::MainNet) {
-        return std::unexpected(Error{ErrorCode::InvalidNetworkPrefix, 
-            "Invalid network prefix: " + std::to_string(decoded[0]) + 
-            ", expected: " + std::to_string(Constants::MainNet)});
+    if (decoded[0] != Constants::WIFVersionMainnet) {
+        return std::unexpected(Error{ErrorCode::InvalidNetworkPrefix,
+            "Unknown WIF version byte: " + std::to_string(decoded[0])});
     }
 
-    bool compressed = false;
-    size_t expectedSize = Constants::PrivateKeySize + 1;
-    if (decoded.size() == expectedSize + 1) {
-        if (decoded.back() == Constants::CompressMagic) {
-            compressed = true;
-        } else {
-            return std::unexpected(Error{ErrorCode::InvalidCompressionFlag, 
-                "Invalid compression flag: " + std::to_string(decoded.back())});
-        }
-    } else if (decoded.size() != expectedSize) {
-        return std::unexpected(Error{ErrorCode::InvalidWIFLength,"Invalid WIF decoded length: " + std::to_string(decoded.size()) + 
-            ", expected: " + std::to_string(expectedSize) + " or " + std::to_string(expectedSize + 1)});
+    // Recognize the uncompressed form to reject it precisely
+    if (decoded.size() == Constants::WIFPayloadUncompressed) {
+        return std::unexpected(Error{ErrorCode::UncompressedWIFNotSupported,
+            "Uncompressed WIF not supported: this library is compressed-only"});
+    }
+    if (decoded.size() != Constants::WIFPayloadCompressed) {
+        return std::unexpected(Error{ErrorCode::InvalidWIFLength,
+            "Invalid WIF decoded length: " + std::to_string(decoded.size()) +
+            ", expected: " + std::to_string(Constants::WIFPayloadCompressed)});
+    }
+    if (decoded.back() != Constants::CompressMagic) {
+        return std::unexpected(Error{ErrorCode::InvalidCompressionFlag,
+            "Invalid compression flag: " + std::to_string(decoded.back())});
     }
 
-    std::vector<uint8_t> privateKey(decoded.begin() + 1, decoded.begin() + 1 + Constants::PrivateKeySize);
-    
-    return std::make_pair(privateKey, compressed);
+    // Validate in place before copying: the span points into guarded memory,
+    // so the copy only exists on the success path where it's moved out
+    std::span<const uint8_t> keySpan(decoded.data() + 1, Constants::PrivateKeySize);
+    if (!IsValidPrivateKey(keySpan)) {
+        return std::unexpected(Error{ErrorCode::InvalidPrivateKeyValue, "Private key out of range: must be in [1, n-1]"});
+    }
+
+    return DecodedWIF{SecretBytes(keySpan.begin(), keySpan.end())};
 }
 
 
-std::expected<std::vector<uint8_t>, Error> HashRIPEMD160SHA256(const std::vector<uint8_t>& data) {
+std::expected<std::vector<uint8_t>, Error> HashRIPEMD160SHA256(std::span<const uint8_t> data) {
 
     if (data.empty()) {
         return std::unexpected(Error{ErrorCode::EmptyData, "Cannot hash empty data"});
@@ -92,51 +128,9 @@ std::expected<std::vector<uint8_t>, Error> HashRIPEMD160SHA256(const std::vector
     return ripemd160_result;
 }
 
-std::expected<std::string, Error> GenerateP2PKHAddress(const std::vector<uint8_t>& pubKeyHash) {
-    if (pubKeyHash.size() != Constants::Hash160Size) {
-        return std::unexpected(Error{ErrorCode::InvalidPubKeyHashSize,"Invalid pubKeyHash size for P2PKH: " + std::to_string(pubKeyHash.size()) +", expected: " + std::to_string(Constants::Hash160Size)});
-    }
-
-    std::vector<uint8_t> data;
-    data.push_back(Constants::P2PKHPrefix);
-    data.insert(data.end(), pubKeyHash.begin(), pubKeyHash.end());
-    std::string address = EncodeBase58Check(data);
-
-    if (address.empty()) {
-        return std::unexpected(Error{ErrorCode::Base58CheckEncodingFailed,"Base58Check encoding failed for P2PKH address"});
-    }
-    return address;
-}
-
-std::expected<std::string, Error> GenerateP2WPKHAddress(const std::vector<uint8_t>& pubKeyHash, std::string_view hrp) {
+std::expected<std::string, Error> GenerateP2WPKHAddress(std::span<const uint8_t> pubKeyHash) {
     if (pubKeyHash.size() != Constants::Hash160Size) {
         return std::unexpected(Error{ErrorCode::InvalidPubKeyHashSize, "Invalid pubKeyHash size: " + std::to_string(pubKeyHash.size()) +", expected: " + std::to_string(Constants::Hash160Size)});
-    }
-
-    if (hrp.empty() || hrp.length() > 83) {
-        return std::unexpected(Error{ErrorCode::InvalidHRP, "Invalid HRP for Bech32 encoding: empty or too long"});
-    }
-
-      // Reject mixed-case input (decoder MUST reject mixed-case per BIP-173)
-    bool hasLower = std::any_of(hrp.begin(), hrp.end(), [](unsigned char c){ return std::islower(c); });
-    bool hasUpper = std::any_of(hrp.begin(), hrp.end(), [](unsigned char c){ return std::isupper(c); });
-    if (hasLower && hasUpper) {
-        return std::unexpected(Error{ErrorCode::InvalidHRP, "Mixed-case HRP not allowed"});
-    }
-
-    // Normalize to lowercase for encoding (encoders MUST output lowercase)
-    std::string hrp_lc;
-    hrp_lc.reserve(hrp.size());
-    for (unsigned char c : hrp) {
-        if (c < 33 || c > 126) { // printable US-ASCII only
-            return std::unexpected(Error{ErrorCode::InvalidHRP, "HRP contains non-printable ASCII"});
-        }
-        hrp_lc.push_back(static_cast<char>(std::tolower(c)));
-    }
-
-        // If this function is specifically for Segwit v0 addresses, enforce network HRP:
-    if (!(hrp_lc == "bc" || hrp_lc == "tb")) {
-        return std::unexpected(Error{ErrorCode::InvalidHRP, "Segwit v0 HRP must be 'bc' or 'tb'"});
     }
 
     std::vector<uint8_t> conv_data;
@@ -153,7 +147,8 @@ std::expected<std::string, Error> GenerateP2WPKHAddress(const std::vector<uint8_
     data.push_back(Constants::WitnessVersion0); // must be integer 0, not '0'
     data.insert(data.end(), conv_data.begin(), conv_data.end());
 
-    std::string address = bech32::Encode(bech32::Encoding::BECH32, hrp_lc, data);
+    const std::string hrp{Constants::Bech32MainnetHRP};
+    std::string address = bech32::Encode(bech32::Encoding::BECH32, hrp, data);
     if (address.empty()) {
         return std::unexpected(Error{ErrorCode::Bech32EncodingFailed, "Bech32 encoding failed"});
     }
@@ -161,31 +156,5 @@ std::expected<std::string, Error> GenerateP2WPKHAddress(const std::vector<uint8_
     return address;
 }
 
-std::expected<std::string, Error> EncodeBase58CheckSafe(const std::vector<uint8_t>& data) {
-    if (data.empty()) {
-        return std::unexpected(Error{ErrorCode::EmptyData, "Cannot Base58Check encode empty data"});
-    }
-
-    std::string encoded = ::EncodeBase58Check(data);  // call internal
-    if (encoded.empty()) {
-        return std::unexpected(Error{ErrorCode::Base58CheckEncodingFailed, "Base58Check encoding failed"});
-    }
-
-    return encoded;
 }
-
-std::expected<std::vector<uint8_t>, Error> DecodeBase58CheckSafe(const std::string& input, size_t maxOutputLen) {
-    if (input.empty()) {
-        return std::unexpected(Error{ErrorCode::EmptyData, "Cannot Base58Check decode empty input"});
-    }
-
-    std::vector<uint8_t> decoded;
-    if (!::DecodeBase58Check(input.c_str(), decoded, static_cast<int>(maxOutputLen))) {
-        return std::unexpected(Error{ErrorCode::Base58CheckDecodingFailed, "Base58Check decoding failed"});
-    }
-
-    return decoded;
-}
-
-} 
 

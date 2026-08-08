@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Project definition
-project(bitcoin-key-utils VERSION 1.0.0 LANGUAGES CXX)
+project(bitcoin-key-utils VERSION 2.0.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(FetchContent)
@@ -20,6 +20,17 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(BITCOIN_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/bitcoin-core")
 set(UPDATE_SCRIPT   "${CMAKE_CURRENT_SOURCE_DIR}/scripts/update_bitcoin_core.sh")
+
+# Add the secp256k1-wrapper library
+FetchContent_Declare(
+    secp256k1-wrapper
+    GIT_REPOSITORY https://github.com/xXLegionBinFrogXx/secp256k1-wrapper.git
+    GIT_TAG v2.1.0
+)
+
+# Wrapper options are namespaced (SECP256K1_WRAPPER_*) and its library type
+# follows BUILD_SHARED_LIBS, which we leave unset — so it builds static only.
+FetchContent_MakeAvailable(secp256k1-wrapper)
 
 # Curated bitcoin core list logic  
 if(NOT EXISTS "${BITCOIN_CORE_DIR}/crypto/sha256.cpp")
@@ -49,6 +60,7 @@ add_custom_target(update-bitcoin-core DEPENDS "${BITCOIN_CORE_STAMP}")
 # Common sources for both libraries
 set(LIB_SOURCES
     src/bitcoin_key_utils.cpp
+    src/wallet.cpp
     external/bitcoin-core/base58.cpp
     external/bitcoin-core/bech32.cpp
     external/bitcoin-core/crypto/sha256.cpp
@@ -112,7 +124,10 @@ if(BUILD_SHARED)
   )
 
     
+    target_link_libraries(bitcoin-key-utils-shared PRIVATE secp256k1-wrapper)
+
     add_library(bitcoin-key-utils::shared ALIAS bitcoin-key-utils-shared)
+    add_dependencies(bitcoin-key-utils-shared update-bitcoin-core)
 
 endif()
 
@@ -146,15 +161,25 @@ target_sources(bitcoin-key-utils-static
 )
 
 
+    target_link_libraries(bitcoin-key-utils-static PRIVATE secp256k1-wrapper)
+
     add_library(bitcoin-key-utils::static ALIAS bitcoin-key-utils-static)
+    add_dependencies(bitcoin-key-utils-static update-bitcoin-core)
 
 endif()
 
 if(BUILD_EXAMPLES)
-  #use static lib for demos
+  # Prefer the static lib for demos, fall back to shared
+  if(BUILD_STATIC)
+    set(DEMO_LIB bitcoin-key-utils-static)
+  elseif(BUILD_SHARED)
+    set(DEMO_LIB bitcoin-key-utils-shared)
+  else()
+    message(FATAL_ERROR "BUILD_EXAMPLES requires BUILD_STATIC or BUILD_SHARED")
+  endif()
 
   add_executable(demo examples/demo.cpp)
-  target_link_libraries(demo PRIVATE bitcoin-key-utils-static)
+  target_link_libraries(demo PRIVATE ${DEMO_LIB})
   set_target_properties(demo PROPERTIES
       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
   )
@@ -167,7 +192,17 @@ if (BUILD_TESTS)
 endif()
 
 # Installation rules
-install(TARGETS bitcoin-key-utils-static bitcoin-key-utils-shared
+set(INSTALL_TARGETS)
+if(BUILD_STATIC)
+    list(APPEND INSTALL_TARGETS bitcoin-key-utils-static)
+endif()
+if(BUILD_SHARED)
+    list(APPEND INSTALL_TARGETS bitcoin-key-utils-shared)
+endif()
+
+if(INSTALL_TARGETS)
+
+install(TARGETS ${INSTALL_TARGETS}
     EXPORT BitcoinKeyUtilsTargets
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -203,6 +238,4 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/bitcoin-key-utils
 )
 
-
-add_dependencies(bitcoin-key-utils-static update-bitcoin-core)
-add_dependencies(bitcoin-key-utils-shared update-bitcoin-core)
+endif()
