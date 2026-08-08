@@ -340,6 +340,25 @@ TEST_CASE("Wallet generate") {
     CHECK_FALSE(moved.wif().empty());
 }
 
+TEST_CASE("generate -> wif -> fromWIF round-trips every artifact") {
+    using namespace BitcoinKeyUtils;
+
+    auto original = Wallet::generate();
+    REQUIRE(original.has_value());
+
+    auto reimported = Wallet::fromWIF(original->wif());
+    REQUIRE(reimported.has_value());
+
+    auto equalSpans = [](std::span<const uint8_t> a, std::span<const uint8_t> b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin());
+    };
+    CHECK(equalSpans(original->privateKey(), reimported->privateKey()));
+    CHECK(equalSpans(original->publicKey(), reimported->publicKey()));
+    CHECK(equalSpans(original->hash160(), reimported->hash160()));
+    CHECK_EQ(original->wif(), reimported->wif());
+    CHECK_EQ(original->p2wpkhAddress(), reimported->p2wpkhAddress());
+}
+
 TEST_CASE("Stage 3 gate: mass generate, unique hash160s") {
     using namespace BitcoinKeyUtils;
     // A stuck or repeating RNG is invisible to per-wallet verification: every
