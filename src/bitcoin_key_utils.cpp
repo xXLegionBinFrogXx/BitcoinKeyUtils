@@ -1,7 +1,8 @@
 #include "bitcoin_key_utils.h"
 #include <secp256k1_wrapper.h>
-#include <cstring>
-#include <stdexcept>
+#include <array>
+#include <cassert>
+#include <format>
 #include "base58.h"
 #include "bech32.h"
 #include "crypto/sha256.h"
@@ -34,7 +35,9 @@ struct SecretWiper {
 
 std::expected<SecretString, Error> EncodeWIF(std::span<const uint8_t> privateKey) {
     if (privateKey.size() != Constants::PrivateKeySize) {
-        return std::unexpected(Error{ErrorCode::InvalidPrivateKeySize, "Invalid private key size for WIF encoding: " + std::to_string(privateKey.size()) +", expected: " + std::to_string(Constants::PrivateKeySize)});
+        return std::unexpected(Error{ErrorCode::InvalidPrivateKeySize,
+            std::format("Invalid private key size for WIF encoding: {}, expected: {}",
+                        privateKey.size(), Constants::PrivateKeySize)});
     }
 
     if (!IsValidPrivateKey(privateKey)) {
@@ -70,13 +73,15 @@ std::expected<DecodedWIF, Error> DecodeWIF(const SecretString& wifString) {
 
     if (decoded.size() < Constants::WIFPayloadUncompressed) {
         return std::unexpected(Error{ErrorCode::InvalidWIFLength,
-            "Invalid WIF decoded length: " + std::to_string(decoded.size()) +
-            ", expected at least: " + std::to_string(Constants::WIFPayloadUncompressed)});
+            std::format("Invalid WIF decoded length: {}, expected at least: {}",
+                        decoded.size(), Constants::WIFPayloadUncompressed)});
     }
 
     if (decoded[0] != Constants::WIFVersionMainnet) {
+        // static_cast: uint8_t is a char type, which std::format would render
+        // as a character rather than the number std::to_string produced
         return std::unexpected(Error{ErrorCode::InvalidNetworkPrefix,
-            "Unknown WIF version byte: " + std::to_string(decoded[0])});
+            std::format("Unknown WIF version byte: {}", static_cast<int>(decoded[0]))});
     }
 
     // Recognize the uncompressed form to reject it precisely
@@ -86,12 +91,12 @@ std::expected<DecodedWIF, Error> DecodeWIF(const SecretString& wifString) {
     }
     if (decoded.size() != Constants::WIFPayloadCompressed) {
         return std::unexpected(Error{ErrorCode::InvalidWIFLength,
-            "Invalid WIF decoded length: " + std::to_string(decoded.size()) +
-            ", expected: " + std::to_string(Constants::WIFPayloadCompressed)});
+            std::format("Invalid WIF decoded length: {}, expected: {}",
+                        decoded.size(), Constants::WIFPayloadCompressed)});
     }
     if (decoded.back() != Constants::CompressMagic) {
         return std::unexpected(Error{ErrorCode::InvalidCompressionFlag,
-            "Invalid compression flag: " + std::to_string(decoded.back())});
+            std::format("Invalid compression flag: {}", static_cast<int>(decoded.back()))});
     }
 
     // Validate in place before copying: the span points into guarded memory,
@@ -105,6 +110,12 @@ std::expected<DecodedWIF, Error> DecodeWIF(const SecretString& wifString) {
 }
 
 
+// The output size is fixed by the vendored implementation, so a runtime check
+// could never fire. This catches the only thing that could change it — a
+// vendored-source update altering the constant — at compile time instead.
+static_assert(CRIPEMD160::OUTPUT_SIZE == Constants::Hash160Size,
+              "Vendored RIPEMD160 output size no longer matches Constants::Hash160Size");
+
 std::expected<std::vector<uint8_t>, Error> HashRIPEMD160SHA256(std::span<const uint8_t> data) {
 
     if (data.empty()) {
@@ -113,45 +124,52 @@ std::expected<std::vector<uint8_t>, Error> HashRIPEMD160SHA256(std::span<const u
 
     CSHA256 sha256;
     sha256.Write(data.data(), data.size());
-    std::vector<uint8_t> sha256_result(CSHA256::OUTPUT_SIZE);
+    std::array<uint8_t, CSHA256::OUTPUT_SIZE> sha256_result{};
     sha256.Finalize(sha256_result.data());
 
     CRIPEMD160 ripemd160;
-    ripemd160.Write(sha256_result.data(), CSHA256::OUTPUT_SIZE);
+    ripemd160.Write(sha256_result.data(), sha256_result.size());
     std::vector<uint8_t> ripemd160_result(CRIPEMD160::OUTPUT_SIZE);
     ripemd160.Finalize(ripemd160_result.data());
 
-    if (ripemd160_result.size() != Constants::Hash160Size) {
-        return std::unexpected(Error{ErrorCode::Hash160SizeMismatch, "Hash160 result size mismatch: " + std::to_string(ripemd160_result.size()) +", expected: " + std::to_string(Constants::Hash160Size)});
-    }
-    
     return ripemd160_result;
 }
 
 std::expected<std::string, Error> GenerateP2WPKHAddress(std::span<const uint8_t> pubKeyHash) {
     if (pubKeyHash.size() != Constants::Hash160Size) {
-        return std::unexpected(Error{ErrorCode::InvalidPubKeyHashSize, "Invalid pubKeyHash size: " + std::to_string(pubKeyHash.size()) +", expected: " + std::to_string(Constants::Hash160Size)});
+        return std::unexpected(Error{ErrorCode::InvalidPubKeyHashSize,
+            std::format("Invalid pubKeyHash size: {}, expected: {}",
+                        pubKeyHash.size(), Constants::Hash160Size)});
     }
 
+    // 160 bits / 5 bits per value = 32 values, plus the witness version byte
+    constexpr size_t WitnessProgram5Bit = 32;
+
     std::vector<uint8_t> conv_data;
-    bool success = ConvertBits<8, 5, true>([&](int v) { conv_data.push_back(static_cast<uint8_t>(v)); }, pubKeyHash.begin(), pubKeyHash.end());
+    conv_data.reserve(WitnessProgram5Bit);
+    const auto success = ConvertBits<8, 5, true>([&](int v) { conv_data.push_back(static_cast<uint8_t>(v)); }, pubKeyHash.begin(), pubKeyHash.end());
     if (!success) {
         return std::unexpected(Error{ErrorCode::Bech32BitConversionFailed,"Failed to convert bits for Bech32 encoding"});
     }
 
-    if (conv_data.size() != 32) { // 160 bits / 5 bits per value = 32 values
-        return std::unexpected(Error{ErrorCode::Bech32BitConversionFailed, "Invalid number of 5-bit values after conversion: " + std::to_string(conv_data.size()) + ", expected: 32"});
+    if (conv_data.size() != WitnessProgram5Bit) {
+        return std::unexpected(Error{ErrorCode::Bech32BitConversionFailed,
+            std::format("Invalid number of 5-bit values after conversion: {}, expected: {}",
+                        conv_data.size(), WitnessProgram5Bit)});
     }
 
     std::vector<uint8_t> data;
+    data.reserve(WitnessProgram5Bit + 1);
     data.push_back(Constants::WitnessVersion0); // must be integer 0, not '0'
     data.insert(data.end(), conv_data.begin(), conv_data.end());
 
     const std::string hrp{Constants::Bech32MainnetHRP};
     std::string address = bech32::Encode(bech32::Encoding::BECH32, hrp, data);
-    if (address.empty()) {
-        return std::unexpected(Error{ErrorCode::Bech32EncodingFailed, "Bech32 encoding failed"});
-    }
+    // bech32::Encode returns empty only when its precondition is violated, and
+    // by here the HRP is the "bc" constant and data is 33 validated 5-bit
+    // values. An empty result would mean the vendored bech32 implementation is
+    // broken — a bug to fail on, not an error a caller could handle.
+    assert(!address.empty());
 
     return address;
 }

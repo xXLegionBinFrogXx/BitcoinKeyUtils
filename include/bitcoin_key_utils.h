@@ -35,10 +35,8 @@ enum class ErrorCode {
     Base58CheckEncodingFailed,
     Base58CheckDecodingFailed,
     EmptyData,
-    Hash160SizeMismatch,
     InvalidPubKeyHashSize,
     Bech32BitConversionFailed,
-    Bech32EncodingFailed,
     InvalidWIFLength,
     InvalidCompressionFlag,
     InvalidNetworkPrefix,
@@ -60,7 +58,7 @@ struct Error {
  * @param privateKey 32-byte private key in [1, n-1].
  * @return WIF string on success, otherwise an Error.
  */
-std::expected<SecretString, Error> EncodeWIF(std::span<const uint8_t> privateKey);
+[[nodiscard]] std::expected<SecretString, Error> EncodeWIF(std::span<const uint8_t> privateKey);
 
 /** @brief Result of decoding a WIF string. */
 struct DecodedWIF {
@@ -76,21 +74,21 @@ struct DecodedWIF {
  * @param wifString The WIF-encoded string to decode.
  * @return DecodedWIF on success, otherwise an Error.
  */
-std::expected<DecodedWIF, Error> DecodeWIF(const SecretString& wifString);
+[[nodiscard]] std::expected<DecodedWIF, Error> DecodeWIF(const SecretString& wifString);
 
 /**
  * @brief Compute SHA256 followed by RIPEMD160 hash of input data.
  * @param data Input data vector.
  * @return The 20-byte Hash160 if succesful, otherwise Error.
  */
-std::expected<std::vector<uint8_t>, Error> HashRIPEMD160SHA256(std::span<const uint8_t> data);
+[[nodiscard]] std::expected<std::vector<uint8_t>, Error> HashRIPEMD160SHA256(std::span<const uint8_t> data);
 
 /**
  * @brief Generate a mainnet P2WPKH (SegWit) Bitcoin address from a public key hash.
  * @param pubKeyHash 20-byte public key hash.
  * @return The Bech32 encoded address string if succesfull, otherwise Error.
  */
-std::expected<std::string, Error> GenerateP2WPKHAddress(std::span<const uint8_t> pubKeyHash);
+[[nodiscard]] std::expected<std::string, Error> GenerateP2WPKHAddress(std::span<const uint8_t> pubKeyHash);
 
 
 /**
@@ -108,21 +106,21 @@ public:
      * @brief Generate a new random key pair.
      * @return A Wallet on success, otherwise an Error.
      */
-    static std::expected<Wallet, Error> generate();
+    [[nodiscard]] static std::expected<Wallet, Error> generate();
 
     /**
      * @brief Build a Wallet from an existing 32-byte private key.
      * @param privateKey 32-byte private key in [1, n-1].
      * @return A Wallet on success, otherwise an Error.
      */
-    static std::expected<Wallet, Error> fromPrivateKey(std::span<const uint8_t> privateKey);
+    [[nodiscard]] static std::expected<Wallet, Error> fromPrivateKey(std::span<const uint8_t> privateKey);
 
     /**
      * @brief Build a Wallet from a mainnet compressed WIF string.
      * @param wifString The WIF-encoded private key.
      * @return A Wallet on success, otherwise an Error.
      */
-    static std::expected<Wallet, Error> fromWIF(const SecretString& wifString);
+    [[nodiscard]] static std::expected<Wallet, Error> fromWIF(const SecretString& wifString);
 
     Wallet(Wallet&&) noexcept;
     Wallet& operator=(Wallet&&) noexcept;
@@ -136,18 +134,24 @@ public:
      *        of the address). Intended as a pre-print gate.
      * @return Nothing on success, otherwise an Error (SelfCheckFailed).
      */
+    // Not noexcept: calls DecodeWIF and HashRIPEMD160SHA256, both of which
+    // allocate. Do not add noexcept for symmetry with the accessors below.
+    [[nodiscard("the self-check result must be examined before printing or using this wallet")]]
     std::expected<void, Error> verify() const;
 
+    // Accessors are noexcept: each is a plain read through impl_ with no
+    // allocation. On a moved-from Wallet impl_ is null and these are UB, not
+    // throwing — see the class note above.
     /** @brief 32-byte private key. */
-    std::span<const uint8_t> privateKey() const;
+    [[nodiscard]] std::span<const uint8_t> privateKey() const noexcept;
     /** @brief 33-byte compressed public key. */
-    std::span<const uint8_t> publicKey() const;
+    [[nodiscard]] std::span<const uint8_t> publicKey() const noexcept;
     /** @brief 20-byte HASH160 of publicKey(). */
-    std::span<const uint8_t> hash160() const;
+    [[nodiscard]] std::span<const uint8_t> hash160() const noexcept;
     /** @brief Mainnet compressed WIF. */
-    const SecretString& wif() const;
+    [[nodiscard]] const SecretString& wif() const noexcept;
     /** @brief Mainnet P2WPKH (bech32) address. */
-    const std::string& p2wpkhAddress() const;
+    [[nodiscard]] const std::string& p2wpkhAddress() const noexcept;
 
 private:
     struct Impl;
