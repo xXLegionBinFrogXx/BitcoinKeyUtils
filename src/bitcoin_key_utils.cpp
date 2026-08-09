@@ -2,7 +2,7 @@
 #include <secp256k1_wrapper.h>
 #include <array>
 #include <cassert>
-#include <format>
+#include <string>
 #include "base58.h"
 #include "bech32.h"
 #include "crypto/sha256.h"
@@ -36,8 +36,8 @@ struct SecretWiper {
 std::expected<SecretString, Error> EncodeWIF(std::span<const uint8_t> privateKey) {
     if (privateKey.size() != Constants::PrivateKeySize) {
         return std::unexpected(Error{ErrorCode::InvalidPrivateKeySize,
-            std::format("Invalid private key size for WIF encoding: {}, expected: {}",
-                        privateKey.size(), Constants::PrivateKeySize)});
+            "Invalid private key size for WIF encoding: " + std::to_string(privateKey.size()) +
+                ", expected: " + std::to_string(Constants::PrivateKeySize)});
     }
 
     if (!IsValidPrivateKey(privateKey)) {
@@ -73,15 +73,15 @@ std::expected<DecodedWIF, Error> DecodeWIF(const SecretString& wifString) {
 
     if (decoded.size() < Constants::WIFPayloadUncompressed) {
         return std::unexpected(Error{ErrorCode::InvalidWIFLength,
-            std::format("Invalid WIF decoded length: {}, expected at least: {}",
-                        decoded.size(), Constants::WIFPayloadUncompressed)});
+            "Invalid WIF decoded length: " + std::to_string(decoded.size()) +
+                ", expected at least: " + std::to_string(Constants::WIFPayloadUncompressed)});
     }
 
     if (decoded[0] != Constants::WIFVersionMainnet) {
-        // static_cast: uint8_t is a char type, which std::format would render
-        // as a character rather than the number std::to_string produced
+        // static_cast: uint8_t is a char type, which std::to_string would
+        // render as a character rather than the number we want here
         return std::unexpected(Error{ErrorCode::InvalidNetworkPrefix,
-            std::format("Unknown WIF version byte: {}", static_cast<int>(decoded[0]))});
+            "Unknown WIF version byte: " + std::to_string(static_cast<int>(decoded[0]))});
     }
 
     // Recognize the uncompressed form to reject it precisely
@@ -91,12 +91,12 @@ std::expected<DecodedWIF, Error> DecodeWIF(const SecretString& wifString) {
     }
     if (decoded.size() != Constants::WIFPayloadCompressed) {
         return std::unexpected(Error{ErrorCode::InvalidWIFLength,
-            std::format("Invalid WIF decoded length: {}, expected: {}",
-                        decoded.size(), Constants::WIFPayloadCompressed)});
+            "Invalid WIF decoded length: " + std::to_string(decoded.size()) +
+                ", expected: " + std::to_string(Constants::WIFPayloadCompressed)});
     }
     if (decoded.back() != Constants::CompressMagic) {
         return std::unexpected(Error{ErrorCode::InvalidCompressionFlag,
-            std::format("Invalid compression flag: {}", static_cast<int>(decoded.back()))});
+            "Invalid compression flag: " + std::to_string(static_cast<int>(decoded.back()))});
     }
 
     // Validate in place before copying: the span points into guarded memory,
@@ -138,8 +138,8 @@ std::expected<std::vector<uint8_t>, Error> HashRIPEMD160SHA256(std::span<const u
 std::expected<std::string, Error> GenerateP2WPKHAddress(std::span<const uint8_t> pubKeyHash) {
     if (pubKeyHash.size() != Constants::Hash160Size) {
         return std::unexpected(Error{ErrorCode::InvalidPubKeyHashSize,
-            std::format("Invalid pubKeyHash size: {}, expected: {}",
-                        pubKeyHash.size(), Constants::Hash160Size)});
+            "Invalid pubKeyHash size: " + std::to_string(pubKeyHash.size()) +
+                ", expected: " + std::to_string(Constants::Hash160Size)});
     }
 
     // 160 bits / 5 bits per value = 32 values, plus the witness version byte
@@ -154,8 +154,8 @@ std::expected<std::string, Error> GenerateP2WPKHAddress(std::span<const uint8_t>
 
     if (conv_data.size() != WitnessProgram5Bit) {
         return std::unexpected(Error{ErrorCode::Bech32BitConversionFailed,
-            std::format("Invalid number of 5-bit values after conversion: {}, expected: {}",
-                        conv_data.size(), WitnessProgram5Bit)});
+            "Invalid number of 5-bit values after conversion: " + std::to_string(conv_data.size()) +
+                ", expected: " + std::to_string(WitnessProgram5Bit)});
     }
 
     std::vector<uint8_t> data;

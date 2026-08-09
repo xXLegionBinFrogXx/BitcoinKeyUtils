@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Project definition
-project(bitcoin-key-utils VERSION 2.1.0 LANGUAGES CXX)
+project(bitcoin-key-utils VERSION 2.1.1 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(FetchContent)

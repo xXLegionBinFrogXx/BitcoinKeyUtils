@@ -5,7 +5,6 @@
 #include <secp256k1_wrapper.h>
 
 #include <algorithm>
-#include <format>
 #include <string>
 #include <utility>
 
@@ -63,7 +62,7 @@ std::expected<Wallet, Error> Wallet::generate() {
                                              SECP256K1_WRAPPER_PUBKEY_COMPRESSION_SIZE, 1);
     if (rc != 0) {
         return std::unexpected(Error{ErrorCode::KeyGenerationFailed,
-            std::format("secp256k1_wrapper_generate_keys failed with code {}", rc)});
+            "secp256k1_wrapper_generate_keys failed with code " + std::to_string(rc)});
     }
 
     return finishConstruction(std::move(impl));
@@ -72,8 +71,8 @@ std::expected<Wallet, Error> Wallet::generate() {
 std::expected<Wallet, Error> Wallet::fromPrivateKey(std::span<const uint8_t> privateKey) {
     if (privateKey.size() != Constants::PrivateKeySize) {
         return std::unexpected(Error{ErrorCode::InvalidPrivateKeySize,
-            std::format("Invalid private key size: {}, expected: {}",
-                        privateKey.size(), Constants::PrivateKeySize)});
+            "Invalid private key size: " + std::to_string(privateKey.size()) +
+                ", expected: " + std::to_string(Constants::PrivateKeySize)});
     }
 
     auto impl = std::make_unique<Impl>();
@@ -88,7 +87,7 @@ std::expected<Wallet, Error> Wallet::fromPrivateKey(std::span<const uint8_t> pri
     }
     if (rc != 0) {
         return std::unexpected(Error{ErrorCode::KeyGenerationFailed,
-            std::format("secp256k1_wrapper_derive_pubkey failed with code {}", rc)});
+            "secp256k1_wrapper_derive_pubkey failed with code " + std::to_string(rc)});
     }
 
     return finishConstruction(std::move(impl));
