@@ -15,8 +15,9 @@ add_executable(bitcoin_key_utils_tests
   doctest_my_lib.cpp
 )
 
-# Link against your static lib (keeps tests hermetic)
-target_link_libraries(bitcoin_key_utils_tests PRIVATE bitcoin-key-utils-static)
+# Link against your static lib (keeps tests hermetic); secp256k1-wrapper too,
+# for the white-box self-check test.
+target_link_libraries(bitcoin_key_utils_tests PRIVATE bitcoin-key-utils-static secp256k1-wrapper)
 
 # Include paths if tests include project headers directly
 target_include_directories(bitcoin_key_utils_tests PRIVATE

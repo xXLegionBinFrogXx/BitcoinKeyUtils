@@ -163,6 +163,9 @@ std::expected<std::string, Error> GenerateP2WPKHAddress(std::span<const uint8_t>
     data.push_back(Constants::WitnessVersion0); // must be integer 0, not '0'
     data.insert(data.end(), conv_data.begin(), conv_data.end());
 
+    // bech32::Encode indexes its charset with each data value unchecked; this
+    // is safe only because ConvertBits masks every value to 5 bits and
+    // WitnessVersion0 is 0. Anything appended to `data` must stay < 32.
     const std::string hrp{Constants::Bech32MainnetHRP};
     std::string address = bech32::Encode(bech32::Encoding::BECH32, hrp, data);
     // bech32::Encode returns empty only when its precondition is violated, and

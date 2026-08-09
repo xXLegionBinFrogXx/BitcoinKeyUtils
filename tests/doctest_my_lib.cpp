@@ -3,7 +3,12 @@
 #include "bitcoin_key_utils.h"
 #include "base58.h"
 #include "bech32.h"
+#include "util/strencodings.h"
+#include <secp256k1_wrapper.h>
+#include <algorithm>
+#include <random>
 #include <set>
+#include <thread>
 
 std::vector<uint8_t> HexToBytes(const std::string& hex) {
     if (hex.size() % 2 != 0) {
@@ -36,6 +41,59 @@ std::string HexFromBytes(const std::vector<unsigned char>& bytes) {
         oss << std::setw(2) << static_cast<int>(byte);
     }
     return oss.str();
+}
+
+// Duplicated from Wallet::verify() in src/wallet.cpp on purpose, so each
+// failure branch can be hit directly with deliberately inconsistent inputs
+// (Wallet's Impl is private; there's no other way to construct one).
+// If verify() changes, update this to match.
+std::expected<void, BitcoinKeyUtils::Error> TestVerifyArtifacts(
+    std::span<const uint8_t> privateKey,
+    std::span<const uint8_t> publicKey,
+    std::span<const uint8_t> hash160,
+    const BitcoinKeyUtils::SecretString& wif,
+    const std::string& p2wpkhAddress) {
+    using namespace BitcoinKeyUtils;
+
+    std::vector<uint8_t> rederived(SECP256K1_WRAPPER_PUBKEY_COMPRESSION_SIZE);
+    int rc = secp256k1_wrapper_derive_pubkey(privateKey.data(), rederived.data(),
+                                             SECP256K1_WRAPPER_PUBKEY_COMPRESSION_SIZE, 1);
+    if (rc != 0 || !std::ranges::equal(rederived, publicKey)) {
+        return std::unexpected(Error{ErrorCode::SelfCheckFailed,
+            "Wallet self-check failed: pubkey re-derivation mismatch"});
+    }
+
+    auto roundTrip = DecodeWIF(wif);
+    const bool wifOk = roundTrip && std::ranges::equal(roundTrip->privateKey, privateKey);
+    if (roundTrip) {
+        secp256k1_wrapper_memzero(roundTrip->privateKey.data(), roundTrip->privateKey.size());
+    }
+    if (!wifOk) {
+        return std::unexpected(Error{ErrorCode::SelfCheckFailed,
+            "Wallet self-check failed: WIF round-trip mismatch"});
+    }
+
+    auto freshHash160 = HashRIPEMD160SHA256(publicKey);
+    if (!freshHash160 || !std::ranges::equal(*freshHash160, hash160)) {
+        return std::unexpected(Error{ErrorCode::SelfCheckFailed,
+            "Wallet self-check failed: hash160 mismatch"});
+    }
+
+    auto dec = bech32::Decode(p2wpkhAddress);
+    if (dec.encoding != bech32::Encoding::BECH32 || dec.hrp != Constants::Bech32MainnetHRP ||
+        dec.data.empty() || dec.data[0] != Constants::WitnessVersion0) {
+        return std::unexpected(Error{ErrorCode::SelfCheckFailed,
+            "Wallet self-check failed: P2WPKH address decode mismatch"});
+    }
+    std::vector<uint8_t> program;
+    if (!ConvertBits<5, 8, false>([&](int v) { program.push_back(static_cast<uint8_t>(v)); },
+                                  dec.data.begin() + 1, dec.data.end()) ||
+        program.size() != Constants::Hash160Size || !std::ranges::equal(program, hash160)) {
+        return std::unexpected(Error{ErrorCode::SelfCheckFailed,
+            "Wallet self-check failed: P2WPKH witness program mismatch"});
+    }
+
+    return {};
 }
 
 TEST_CASE("EncodeWIF invalid size") {
@@ -224,6 +282,178 @@ TEST_CASE("Size and empty-input validation") {
     auto hash = HashRIPEMD160SHA256(std::vector<uint8_t>{});
     REQUIRE(!hash.has_value());
     CHECK_EQ(hash.error().code, ErrorCode::EmptyData);
+}
+
+TEST_CASE("DecodeWIF rejects short-but-checksummed payload with InvalidWIFLength") {
+    using namespace BitcoinKeyUtils;
+    // 11-byte payload (0x80 + 10 bytes) with a valid checksum: passes the
+    // Base58 layer, dies at the minimum-length check — the one reachable
+    // error code no other test produces
+    std::vector<uint8_t> shortPayload;
+    shortPayload.push_back(Constants::WIFVersionMainnet);
+    for (uint8_t i = 0; i < 10; ++i) shortPayload.push_back(i);
+    auto shortWif = EncodeBase58Check(shortPayload);
+    auto r = DecodeWIF(shortWif);
+    REQUIRE(!r.has_value());
+    CHECK_EQ(r.error().code, ErrorCode::InvalidWIFLength);
+}
+
+TEST_CASE("WIF mutation sweep: every single-char substitution and truncation fails") {
+    using namespace BitcoinKeyUtils;
+    const std::string wif = "L1VUUocWhhKU2cFaHw9JLjzpCbnMwPRmf3FvmCFb3TZhHEiBkmQf";
+    REQUIRE(DecodeWIF(wif).has_value());
+
+    // Base58Check's 4-byte double-SHA256 checksum detects all single-character
+    // errors; deterministic vectors, so 2^-32 collision odds are not flakiness
+    const std::string charset = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    size_t mutationsTried = 0;
+    for (size_t pos = 0; pos < wif.size(); ++pos) {
+        for (char c : {charset[0], charset[28], charset[57]}) {
+            if (c == wif[pos]) continue;
+            std::string mutated = wif;
+            mutated[pos] = c;
+            ++mutationsTried;
+            REQUIRE_FALSE(DecodeWIF(mutated).has_value());
+        }
+    }
+    CHECK_GT(mutationsTried, 100);
+
+    // Every truncated prefix must also fail
+    for (size_t len = 0; len < wif.size(); ++len) {
+        REQUIRE_FALSE(DecodeWIF(wif.substr(0, len)).has_value());
+    }
+}
+
+TEST_CASE("Property: random keys round-trip through EncodeWIF/DecodeWIF") {
+    using namespace BitcoinKeyUtils;
+    // Deterministic seed: same keys every run, no flakiness
+    std::mt19937_64 rng(0xB17C01Ful);
+    std::uniform_int_distribution<int> byte(0, 255);
+
+    for (int i = 0; i < 100; ++i) {
+        std::vector<uint8_t> key(Constants::PrivateKeySize);
+        for (auto& b : key) b = static_cast<uint8_t>(byte(rng));
+
+        auto wif = EncodeWIF(key);
+        if (!wif.has_value()) {
+            // Only possible for a draw outside [1, n-1]: ~2^-128, effectively
+            // unreachable, but not a test failure if it ever happens
+            CHECK_EQ(wif.error().code, ErrorCode::InvalidPrivateKeyValue);
+            continue;
+        }
+        auto dec = DecodeWIF(*wif);
+        REQUIRE(dec.has_value());
+        CHECK(dec->privateKey == key);
+    }
+}
+
+TEST_CASE("Wallet cached artifacts match the public free functions") {
+    using namespace BitcoinKeyUtils;
+    for (int i = 0; i < 5; ++i) {
+        auto w = Wallet::generate();
+        REQUIRE(w.has_value());
+
+        auto wif = EncodeWIF(w->privateKey());
+        REQUIRE(wif.has_value());
+        CHECK_EQ(*wif, w->wif());
+
+        auto h160 = HashRIPEMD160SHA256(w->publicKey());
+        REQUIRE(h160.has_value());
+        CHECK(std::equal(h160->begin(), h160->end(), w->hash160().begin()));
+
+        auto addr = GenerateP2WPKHAddress(w->hash160());
+        REQUIRE(addr.has_value());
+        CHECK_EQ(*addr, w->p2wpkhAddress());
+    }
+}
+
+TEST_CASE("Wallet self-check catches each kind of tampering (white-box)") {
+    using namespace BitcoinKeyUtils;
+
+    auto wA = Wallet::generate();
+    auto wB = Wallet::generate();
+    REQUIRE(wA.has_value());
+    REQUIRE(wB.has_value());
+
+    // Sanity: A's own artifacts verify clean
+    CHECK(TestVerifyArtifacts(wA->privateKey(), wA->publicKey(), wA->hash160(),
+                              wA->wif(), wA->p2wpkhAddress()).has_value());
+
+    // Pubkey doesn't match the private key
+    auto r1 = TestVerifyArtifacts(wA->privateKey(), wB->publicKey(), wA->hash160(),
+                                  wA->wif(), wA->p2wpkhAddress());
+    REQUIRE(!r1.has_value());
+    CHECK_EQ(r1.error().code, ErrorCode::SelfCheckFailed);
+
+    // WIF decodes to a different key
+    auto r2 = TestVerifyArtifacts(wA->privateKey(), wA->publicKey(), wA->hash160(),
+                                  wB->wif(), wA->p2wpkhAddress());
+    REQUIRE(!r2.has_value());
+    CHECK_EQ(r2.error().code, ErrorCode::SelfCheckFailed);
+
+    // hash160 doesn't match the pubkey
+    auto r3 = TestVerifyArtifacts(wA->privateKey(), wA->publicKey(), wB->hash160(),
+                                  wA->wif(), wA->p2wpkhAddress());
+    REQUIRE(!r3.has_value());
+    CHECK_EQ(r3.error().code, ErrorCode::SelfCheckFailed);
+
+    // Valid address, but for a different wallet's witness program
+    auto r4 = TestVerifyArtifacts(wA->privateKey(), wA->publicKey(), wA->hash160(),
+                                  wA->wif(), wB->p2wpkhAddress());
+    REQUIRE(!r4.has_value());
+    CHECK_EQ(r4.error().code, ErrorCode::SelfCheckFailed);
+
+    // Same payload, BECH32M instead of BECH32 (BIP-350 violation)
+    auto realDecoded = bech32::Decode(wA->p2wpkhAddress());
+    auto bech32m = bech32::Encode(bech32::Encoding::BECH32M, "bc", realDecoded.data);
+    auto r5 = TestVerifyArtifacts(wA->privateKey(), wA->publicKey(), wA->hash160(),
+                                  wA->wif(), bech32m);
+    REQUIRE(!r5.has_value());
+    CHECK_EQ(r5.error().code, ErrorCode::SelfCheckFailed);
+
+    // Same payload, wrong HRP
+    auto wrongHrp = bech32::Encode(bech32::Encoding::BECH32, "tb", realDecoded.data);
+    auto r6 = TestVerifyArtifacts(wA->privateKey(), wA->publicKey(), wA->hash160(),
+                                  wA->wif(), wrongHrp);
+    REQUIRE(!r6.has_value());
+    CHECK_EQ(r6.error().code, ErrorCode::SelfCheckFailed);
+
+    // Garbage address string
+    auto r7 = TestVerifyArtifacts(wA->privateKey(), wA->publicKey(), wA->hash160(),
+                                  wA->wif(), std::string("not-an-address"));
+    REQUIRE(!r7.has_value());
+    CHECK_EQ(r7.error().code, ErrorCode::SelfCheckFailed);
+}
+
+TEST_CASE("Concurrency smoke: parallel generate, all unique") {
+    using namespace BitcoinKeyUtils;
+    // doctest assertions are not thread-safe: worker threads only record,
+    // the main thread asserts
+    constexpr size_t kThreads = 4;
+    constexpr size_t kPerThread = 250;
+    std::vector<std::vector<std::vector<uint8_t>>> results(kThreads);
+    std::vector<size_t> failures(kThreads, 0);
+
+    std::vector<std::thread> threads;
+    for (size_t t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+            results[t].reserve(kPerThread);
+            for (size_t i = 0; i < kPerThread; ++i) {
+                auto w = Wallet::generate();
+                if (!w.has_value()) { ++failures[t]; continue; }
+                auto h = w->hash160();
+                results[t].emplace_back(h.begin(), h.end());
+            }
+        });
+    }
+    for (auto& th : threads) th.join();
+
+    std::set<std::vector<uint8_t>> seen;
+    for (size_t t = 0; t < kThreads; ++t) {
+        CHECK_EQ(failures[t], 0);
+        for (auto& h : results[t]) seen.insert(std::move(h));
+    }
+    CHECK_EQ(seen.size(), kThreads * kPerThread);
 }
 
 TEST_CASE("DecodeWIF whitespace: surrounding accepted, interior rejected (matches Bitcoin Core)") {
