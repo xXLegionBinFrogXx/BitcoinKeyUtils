@@ -15,7 +15,8 @@ v2.1.0 for EC operations and secure memory wiping.
 
 ## Build
 
-Requires CMake 3.24+, a C++23 compiler, bash, and git.
+Requires CMake 3.24+ and a C++23 compiler. Updating vendored Bitcoin Core
+(`scripts/update_bitcoin_core.sh`) additionally needs bash and git.
 
 ```bash
 cmake -S . -B build          # -DBUILD_TESTS=ON -DBUILD_EXAMPLES=ON as needed
@@ -61,8 +62,9 @@ explains the failure.
 
 - `include/` public header
 - `src/` library sources
-- `external/bitcoin-core/` curated Bitcoin Core sources (synced by
-  `scripts/update_bitcoin_core.sh`, do not edit)
+- `external/bitcoin-core/` committed Bitcoin Core snapshot (do not edit;
+  refresh with `cmake --build <build> --target update_bitcoin_core`)
+- `external/config/bitcoin-config.h` stub for that snapshot only
 - `examples/demo.cpp` usage demo
 - `tests/` doctest suite (`test_wif`, `test_hash_address`, `test_wallet`, `test_verify`)
 

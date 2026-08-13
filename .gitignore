@@ -41,5 +41,6 @@
 *.dwo
 
 build/
+.tmp/
 .vscode/
 .DS_Store
