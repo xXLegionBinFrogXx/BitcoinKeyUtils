@@ -31,7 +31,7 @@ by default).
 
 ```cmake
 find_package(BitcoinKeyUtils REQUIRED)
-target_link_libraries(your_target PRIVATE bitcoin-key-utils::static) # or ::shared
+target_link_libraries(your_target PRIVATE bitcoin_key_utils::static) # or ::shared
 ```
 
 ```cpp
@@ -64,7 +64,7 @@ explains the failure.
 - `external/bitcoin-core/` curated Bitcoin Core sources (synced by
   `scripts/update_bitcoin_core.sh`, do not edit)
 - `examples/demo.cpp` usage demo
-- `tests/` doctest suite
+- `tests/` doctest suite (`test_wif`, `test_hash_address`, `test_wallet`, `test_verify`)
 
 ## License
 

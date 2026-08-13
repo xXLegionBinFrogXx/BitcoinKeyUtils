@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Project definition
-project(bitcoin-key-utils VERSION 2.1.1 LANGUAGES CXX)
+project(bitcoin_key_utils VERSION 2.1.1 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(FetchContent)
@@ -55,7 +55,7 @@ add_custom_command(
   VERBATIM
 )
 
-add_custom_target(update-bitcoin-core DEPENDS "${BITCOIN_CORE_STAMP}")
+add_custom_target(update_bitcoin_core DEPENDS "${BITCOIN_CORE_STAMP}")
 
 # Common sources for both libraries
 set(LIB_SOURCES
@@ -94,23 +94,23 @@ set(BITCOIN_CORE_HEADERS
 # Create shared library target  
 if(BUILD_SHARED)
 
-  add_library(bitcoin-key-utils-shared SHARED ${LIB_SOURCES})
+  add_library(bitcoin_key_utils_shared SHARED ${LIB_SOURCES})
 
-  set_target_properties(bitcoin-key-utils-shared PROPERTIES
-      OUTPUT_NAME bitcoin-key-utils
+  set_target_properties(bitcoin_key_utils_shared PROPERTIES
+      OUTPUT_NAME bitcoin_key_utils
       EXPORT_NAME shared
       VERSION ${PROJECT_VERSION}
       SOVERSION ${PROJECT_VERSION_MAJOR}  
   )
 
-  target_include_directories(bitcoin-key-utils-shared
+  target_include_directories(bitcoin_key_utils_shared
     PUBLIC
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/external/bitcoin-core>"
         "$<INSTALL_INTERFACE:include>"
   )
   
-  target_sources(bitcoin-key-utils-shared
+  target_sources(bitcoin_key_utils_shared
       PUBLIC
           FILE_SET public_headers
           TYPE HEADERS
@@ -124,10 +124,10 @@ if(BUILD_SHARED)
   )
 
     
-    target_link_libraries(bitcoin-key-utils-shared PRIVATE secp256k1-wrapper)
+    target_link_libraries(bitcoin_key_utils_shared PRIVATE secp256k1-wrapper)
 
-    add_library(bitcoin-key-utils::shared ALIAS bitcoin-key-utils-shared)
-    add_dependencies(bitcoin-key-utils-shared update-bitcoin-core)
+    add_library(bitcoin_key_utils::shared ALIAS bitcoin_key_utils_shared)
+    add_dependencies(bitcoin_key_utils_shared update_bitcoin_core)
 
 endif()
 
@@ -136,18 +136,18 @@ endif()
 
 if(BUILD_STATIC)
 
-add_library(bitcoin-key-utils-static STATIC ${LIB_SOURCES})
-set_target_properties(bitcoin-key-utils-static PROPERTIES
-    OUTPUT_NAME bitcoin-key-utils
+add_library(bitcoin_key_utils_static STATIC ${LIB_SOURCES})
+set_target_properties(bitcoin_key_utils_static PROPERTIES
+    OUTPUT_NAME bitcoin_key_utils
     EXPORT_NAME static
 )
-target_include_directories(bitcoin-key-utils-static
+target_include_directories(bitcoin_key_utils_static
     PUBLIC
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/external/bitcoin-core>"
         "$<INSTALL_INTERFACE:include>"
 )
-target_sources(bitcoin-key-utils-static
+target_sources(bitcoin_key_utils_static
     PUBLIC
         FILE_SET public_headers
         TYPE HEADERS
@@ -161,19 +161,19 @@ target_sources(bitcoin-key-utils-static
 )
 
 
-    target_link_libraries(bitcoin-key-utils-static PRIVATE secp256k1-wrapper)
+    target_link_libraries(bitcoin_key_utils_static PRIVATE secp256k1-wrapper)
 
-    add_library(bitcoin-key-utils::static ALIAS bitcoin-key-utils-static)
-    add_dependencies(bitcoin-key-utils-static update-bitcoin-core)
+    add_library(bitcoin_key_utils::static ALIAS bitcoin_key_utils_static)
+    add_dependencies(bitcoin_key_utils_static update_bitcoin_core)
 
 endif()
 
 if(BUILD_EXAMPLES)
   # Prefer the static lib for demos, fall back to shared
   if(BUILD_STATIC)
-    set(DEMO_LIB bitcoin-key-utils-static)
+    set(DEMO_LIB bitcoin_key_utils_static)
   elseif(BUILD_SHARED)
-    set(DEMO_LIB bitcoin-key-utils-shared)
+    set(DEMO_LIB bitcoin_key_utils_shared)
   else()
     message(FATAL_ERROR "BUILD_EXAMPLES requires BUILD_STATIC or BUILD_SHARED")
   endif()
@@ -194,10 +194,10 @@ endif()
 # Installation rules
 set(INSTALL_TARGETS)
 if(BUILD_STATIC)
-    list(APPEND INSTALL_TARGETS bitcoin-key-utils-static)
+    list(APPEND INSTALL_TARGETS bitcoin_key_utils_static)
 endif()
 if(BUILD_SHARED)
-    list(APPEND INSTALL_TARGETS bitcoin-key-utils-shared)
+    list(APPEND INSTALL_TARGETS bitcoin_key_utils_shared)
 endif()
 
 if(INSTALL_TARGETS)
@@ -214,8 +214,8 @@ install(TARGETS ${INSTALL_TARGETS}
 install(
     EXPORT BitcoinKeyUtilsTargets
     FILE BitcoinKeyUtilsTargets.cmake
-    NAMESPACE bitcoin-key-utils::
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/bitcoin-key-utils
+    NAMESPACE bitcoin_key_utils::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/bitcoin_key_utils
 )
 
 
@@ -229,13 +229,13 @@ write_basic_package_version_file(
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BitcoinKeyUtilsConfig.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/BitcoinKeyUtilsConfig.cmake"
-    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/bitcoin-key-utils
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/bitcoin_key_utils
 )
 
 install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/BitcoinKeyUtilsConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/BitcoinKeyUtilsConfigVersion.cmake"
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/bitcoin-key-utils
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/bitcoin_key_utils
 )
 
 endif()
