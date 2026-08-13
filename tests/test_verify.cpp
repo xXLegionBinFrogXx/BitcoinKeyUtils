@@ -32,9 +32,6 @@ std::expected<void, BitcoinKeyUtils::Error> TestVerifyArtifacts(
 
     auto roundTrip = DecodeWIF(wif);
     const bool wifOk = roundTrip && std::ranges::equal(roundTrip->privateKey, privateKey);
-    if (roundTrip) {
-        secp256k1_wrapper_memzero(roundTrip->privateKey.data(), roundTrip->privateKey.size());
-    }
     if (!wifOk) {
         return std::unexpected(Error{ErrorCode::SelfCheckFailed,
             "Wallet self-check failed: WIF round-trip mismatch"});

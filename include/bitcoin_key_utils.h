@@ -1,20 +1,119 @@
 #pragma once
 
+#include <algorithm>
 #include <expected>
 #include <memory>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <cstdint>
 #include <cstddef>
 
 namespace BitcoinKeyUtils {
 
-// Owned secret material (private keys, WIF strings) always uses these aliases,
-// so they can later be swapped for wiping/locking types in one place.
-using SecretBytes = std::vector<uint8_t>;
-using SecretString = std::string;
+// Move-only owned secret material. The destructor wipes data()..size()
+// (SSO inline bytes included). Not wiped: capacity past size(), compiler
+// copies/registers, and vendored Core Encode/DecodeBase58Check temporaries.
+// Growth past capacity reallocates and orphans the old buffer unwiped —
+// reserve() the final size up front.
+
+class SecretBytes {
+public:
+    SecretBytes() = default;
+    template <typename It>
+    SecretBytes(It first, It last) : v_(first, last) {}
+    explicit SecretBytes(std::span<const uint8_t> s) : v_(s.begin(), s.end()) {}
+    explicit SecretBytes(std::vector<uint8_t>&& v) : v_(std::move(v)) {}
+
+    SecretBytes(const SecretBytes&) = delete;
+    SecretBytes& operator=(const SecretBytes&) = delete;
+    SecretBytes(SecretBytes&& other) noexcept { v_.swap(other.v_); }
+    SecretBytes& operator=(SecretBytes&& other) noexcept {
+        if (this != &other) {
+            wipe();
+            v_.clear();
+            v_.swap(other.v_);
+        }
+        return *this;
+    }
+    ~SecretBytes();
+
+    void reserve(size_t n) { v_.reserve(n); }
+    void resize(size_t n) { v_.resize(n); }
+    void push_back(uint8_t b) { v_.push_back(b); }
+    void append(std::span<const uint8_t> s) { v_.insert(v_.end(), s.begin(), s.end()); }
+    void assign(std::span<const uint8_t> s) { v_.assign(s.begin(), s.end()); }
+
+    [[nodiscard]] uint8_t* data() noexcept { return v_.data(); }
+    [[nodiscard]] const uint8_t* data() const noexcept { return v_.data(); }
+    [[nodiscard]] size_t size() const noexcept { return v_.size(); }
+    [[nodiscard]] bool empty() const noexcept { return v_.empty(); }
+    [[nodiscard]] uint8_t* begin() noexcept { return v_.data(); }
+    [[nodiscard]] uint8_t* end() noexcept { return v_.data() + v_.size(); }
+    [[nodiscard]] const uint8_t* begin() const noexcept { return v_.data(); }
+    [[nodiscard]] const uint8_t* end() const noexcept { return v_.data() + v_.size(); }
+
+    [[nodiscard]] operator std::span<const uint8_t>() const noexcept {
+        return std::span<const uint8_t>(v_.data(), v_.size());
+    }
+
+    friend bool operator==(const SecretBytes& a, std::span<const uint8_t> b) noexcept {
+        return std::ranges::equal(std::span<const uint8_t>(a), b);
+    }
+
+private:
+    void wipe() noexcept;
+    friend void test_wipe(SecretBytes& b) noexcept;
+    std::vector<uint8_t> v_;
+};
+
+class SecretString {
+public:
+    SecretString() = default;
+    SecretString(const char* s) : s_(s ? s : "") {}
+    SecretString(std::string_view sv) : s_(sv) {}
+    SecretString(const std::string& s) : s_(s) {}
+    // Steals the heap buffer. WIF is ~51 chars (past libstdc++ SSO), so
+    // no copy is left behind; an SSO-sized source would still copy.
+    explicit SecretString(std::string&& s) : s_(std::move(s)) {}
+
+    SecretString(const SecretString&) = delete;
+    SecretString& operator=(const SecretString&) = delete;
+    SecretString(SecretString&& other) noexcept { s_.swap(other.s_); }
+    SecretString& operator=(SecretString&& other) noexcept {
+        if (this != &other) {
+            wipe();
+            s_.clear();
+            s_.swap(other.s_);
+        }
+        return *this;
+    }
+    ~SecretString();
+
+    [[nodiscard]] const char* data() const noexcept { return s_.data(); }
+    [[nodiscard]] const char* c_str() const noexcept { return s_.c_str(); }
+    [[nodiscard]] size_t size() const noexcept { return s_.size(); }
+    [[nodiscard]] bool empty() const noexcept { return s_.empty(); }
+
+    [[nodiscard]] operator std::string_view() const noexcept {
+        return std::string_view(s_.data(), s_.size());
+    }
+
+    friend bool operator==(const SecretString& a, const SecretString& b) noexcept {
+        return std::string_view(a) == std::string_view(b);
+    }
+    friend bool operator==(const SecretString& a, const char* b) noexcept {
+        return std::string_view(a) == std::string_view(b ? b : "");
+    }
+
+private:
+    void wipe() noexcept;
+    friend void test_wipe(SecretString& s) noexcept;
+    std::string s_;
+};
 
 namespace Constants {
     inline constexpr uint8_t WIFVersionMainnet = 0x80;
@@ -156,6 +255,7 @@ public:
 private:
     struct Impl;
     explicit Wallet(std::unique_ptr<Impl> impl);
+    static std::expected<Wallet, Error> deriveAndFinish(std::unique_ptr<Impl> impl);
     static std::expected<Wallet, Error> finishConstruction(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
 };

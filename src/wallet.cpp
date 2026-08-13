@@ -16,11 +16,6 @@ struct Wallet::Impl {
     std::vector<uint8_t> hash160;
     SecretString wif;
     std::string p2wpkh;
-
-    ~Impl() {
-        if (!priv.empty()) secp256k1_wrapper_memzero(priv.data(), priv.size());
-        if (!wif.empty()) secp256k1_wrapper_memzero(wif.data(), wif.size());
-    }
 };
 
 // Derives all remaining artifacts from the key pair, then runs the same
@@ -51,6 +46,24 @@ std::expected<Wallet, Error> Wallet::finishConstruction(std::unique_ptr<Impl> im
     return wallet;
 }
 
+// impl->priv already set. Derives the compressed pubkey, then finishConstruction.
+std::expected<Wallet, Error> Wallet::deriveAndFinish(std::unique_ptr<Impl> impl) {
+    impl->pub.resize(SECP256K1_WRAPPER_PUBKEY_COMPRESSION_SIZE);
+
+    int rc = secp256k1_wrapper_derive_pubkey(impl->priv.data(), impl->pub.data(),
+                                             SECP256K1_WRAPPER_PUBKEY_COMPRESSION_SIZE, 1);
+    if (rc == -7) {
+        return std::unexpected(Error{ErrorCode::InvalidPrivateKeyValue,
+            "Private key out of range: must be in [1, n-1]"});
+    }
+    if (rc != 0) {
+        return std::unexpected(Error{ErrorCode::KeyGenerationFailed,
+            "secp256k1_wrapper_derive_pubkey failed with code " + std::to_string(rc)});
+    }
+
+    return finishConstruction(std::move(impl));
+}
+
 std::expected<Wallet, Error> Wallet::generate() {
     auto impl = std::make_unique<Impl>();
     impl->priv.resize(SECP256K1_WRAPPER_PRIVKEY_SIZE);
@@ -76,21 +89,8 @@ std::expected<Wallet, Error> Wallet::fromPrivateKey(std::span<const uint8_t> pri
     }
 
     auto impl = std::make_unique<Impl>();
-    impl->priv.assign(privateKey.begin(), privateKey.end());
-    impl->pub.resize(SECP256K1_WRAPPER_PUBKEY_COMPRESSION_SIZE);
-
-    int rc = secp256k1_wrapper_derive_pubkey(impl->priv.data(), impl->pub.data(),
-                                             SECP256K1_WRAPPER_PUBKEY_COMPRESSION_SIZE, 1);
-    if (rc == -7) {
-        return std::unexpected(Error{ErrorCode::InvalidPrivateKeyValue,
-            "Private key out of range: must be in [1, n-1]"});
-    }
-    if (rc != 0) {
-        return std::unexpected(Error{ErrorCode::KeyGenerationFailed,
-            "secp256k1_wrapper_derive_pubkey failed with code " + std::to_string(rc)});
-    }
-
-    return finishConstruction(std::move(impl));
+    impl->priv.assign(privateKey);
+    return deriveAndFinish(std::move(impl));
 }
 
 std::expected<Wallet, Error> Wallet::fromWIF(const SecretString& wifString) {
@@ -99,9 +99,9 @@ std::expected<Wallet, Error> Wallet::fromWIF(const SecretString& wifString) {
         return std::unexpected(decoded.error());
     }
 
-    auto wallet = fromPrivateKey(decoded->privateKey);
-    secp256k1_wrapper_memzero(decoded->privateKey.data(), decoded->privateKey.size());
-    return wallet;
+    auto impl = std::make_unique<Impl>();
+    impl->priv = std::move(decoded->privateKey);
+    return deriveAndFinish(std::move(impl));
 }
 
 std::expected<void, Error> Wallet::verify() const {
@@ -119,9 +119,6 @@ std::expected<void, Error> Wallet::verify() const {
     // WIF round-trip
     auto roundTrip = DecodeWIF(impl.wif);
     const bool wifOk = roundTrip && roundTrip->privateKey == impl.priv;
-    if (roundTrip) {
-        secp256k1_wrapper_memzero(roundTrip->privateKey.data(), roundTrip->privateKey.size());
-    }
     if (!wifOk) {
         return std::unexpected(Error{ErrorCode::SelfCheckFailed,
             "Wallet self-check failed: WIF round-trip mismatch"});

@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Project definition
-project(bitcoin_key_utils VERSION 2.1.1 LANGUAGES CXX)
+project(bitcoin_key_utils VERSION 3.0.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(FetchContent)
@@ -69,6 +69,7 @@ target_include_directories(bitcoin_core_vendored PRIVATE
 set(LIB_SOURCES
     src/bitcoin_key_utils.cpp
     src/wallet.cpp
+    src/secret_types.cpp
 )
 
 set(PUBLIC_HEADERS

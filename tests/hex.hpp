@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <iomanip>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -31,10 +32,10 @@ inline std::vector<uint8_t> HexToBytes(const std::string& hex) {
     return bytes;
 }
 
-inline std::string HexFromBytes(const std::vector<unsigned char>& bytes) {
+inline std::string HexFromBytes(std::span<const uint8_t> bytes) {
     std::ostringstream oss;
     oss << std::hex << std::setfill('0');
-    for (unsigned char byte : bytes) {
+    for (uint8_t byte : bytes) {
         oss << std::setw(2) << static_cast<int>(byte);
     }
     return oss.str();

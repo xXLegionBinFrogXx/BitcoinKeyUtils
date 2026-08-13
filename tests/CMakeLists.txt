@@ -17,6 +17,7 @@ add_executable(bitcoin_key_utils_tests
   test_hash_address.cpp
   test_wallet.cpp
   test_verify.cpp
+  test_secret_types.cpp
 )
 
 # Link against your static lib (keeps tests hermetic); secp256k1-wrapper too,

@@ -3,6 +3,7 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "bitcoin_key_utils.h"
 using namespace BitcoinKeyUtils;
@@ -45,7 +46,7 @@ void PrintWallet(const Wallet& wallet) {
     std::cout << std::setw(labelWidth) << "Public Key Hash (RIPEMD160-SHA256):"
               << BytesToHex(wallet.hash160()) << std::endl;
     std::cout << std::setw(labelWidth) << "WIF (Compressed):"
-              << wallet.wif() << std::endl;
+              << std::string_view(wallet.wif()) << std::endl;
     std::cout << std::setw(labelWidth) << "P2WPKH Address (Bech32):"
               << wallet.p2wpkhAddress() << std::endl;
     std::cout << std::setw(labelWidth) << "Self-check:"

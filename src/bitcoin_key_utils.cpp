@@ -17,17 +17,26 @@ bool IsValidPrivateKey(std::span<const uint8_t> key) {
     return secp256k1_wrapper_verify_privkey(key.data()) == 0;
 }
 
-// Wipes the guarded buffer on scope exit, including early error returns.
-// Covers only the buffer the reference names at destruction time: growth
-// reallocations orphan unwiped memory (reserve up front where the size is
-// known), and callee-internal buffers (DecodeBase58Check, EncodeBase58Check,
-// bech32::Encode) are not scrubbed.
+// Vendored DecodeBase58Check writes into a std::vector it does not wipe.
+// Guard that interop buffer only. SecretBytes/SecretString wipe themselves.
+// Growth reallocations of this vector still orphan unwiped memory; Core's
+// own Encode/DecodeBase58Check scratch is never scrubbed.
 struct SecretWiper {
-    SecretBytes& buf;
-    explicit SecretWiper(SecretBytes& b) : buf(b) {}
+    std::vector<uint8_t>& buf;
+    explicit SecretWiper(std::vector<uint8_t>& b) : buf(b) {}
     SecretWiper(const SecretWiper&) = delete;
     SecretWiper& operator=(const SecretWiper&) = delete;
     ~SecretWiper() {
+        if (!buf.empty()) secp256k1_wrapper_memzero(buf.data(), buf.size());
+    }
+};
+
+struct StringWiper {
+    std::string& buf;
+    explicit StringWiper(std::string& b) : buf(b) {}
+    StringWiper(const StringWiper&) = delete;
+    StringWiper& operator=(const StringWiper&) = delete;
+    ~StringWiper() {
         if (!buf.empty()) secp256k1_wrapper_memzero(buf.data(), buf.size());
     }
 };
@@ -46,12 +55,12 @@ std::expected<SecretString, Error> EncodeWIF(std::span<const uint8_t> privateKey
 
     SecretBytes data;
     data.reserve(Constants::WIFPayloadCompressed);
-    SecretWiper dataWiper{data};
     data.push_back(Constants::WIFVersionMainnet);
-    data.insert(data.end(), privateKey.begin(), privateKey.end());
+    data.append(privateKey);
     data.push_back(Constants::CompressMagic);
 
-    SecretString wifString = EncodeBase58Check(data);
+    // WIF ≈ 51 chars, past libstdc++ SSO: this steals the heap buffer.
+    SecretString wifString{EncodeBase58Check(data)};
     if (wifString.empty()) {
         return std::unexpected(Error{ErrorCode::Base58CheckEncodingFailed, "Base58Check encoding fail !"});
     }
@@ -60,14 +69,19 @@ std::expected<SecretString, Error> EncodeWIF(std::span<const uint8_t> privateKey
 }
 
 std::expected<DecodedWIF, Error> DecodeWIF(const SecretString& wifString) {
+    // DecodeBase58Check takes const std::string& (pinned Core). A string_view
+    // parameter would force an unwiped temporary; keep SecretString and copy
+    // into a local we wipe after the call.
+    std::string wifTmp(wifString.data(), wifString.size());
+    StringWiper wifTmpWiper{wifTmp};
     // No reserve: DecodeBase58Check sizes the buffer internally, so the guard
     // covers the final buffer only
-    SecretBytes decoded;
+    std::vector<uint8_t> decoded;
     SecretWiper decodedWiper{decoded};
     // Cap on the payload after DecodeBase58Check strips the checksum
     constexpr int max_ret_len = Constants::WIFPayloadCompressed;
 
-    if (!DecodeBase58Check(wifString, decoded, max_ret_len)) {
+    if (!DecodeBase58Check(wifTmp, decoded, max_ret_len)) {
         return std::unexpected(Error{ErrorCode::Base58CheckDecodingFailed, "Base58Check decoding failed"});
     }
 
