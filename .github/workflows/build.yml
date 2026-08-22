@@ -147,10 +147,11 @@ jobs:
 
       - name: Debug toolchain facts
         run: |
-          clang++-18 --version | head -1
-          echo | clang++-18 -std=c++23 -dM -E - | grep -E "__cplusplus|_GLIBCXX" || true
-          echo '#include <expected>' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo "expected OK" || echo "expected BROKEN"
-          ls /usr/include/c++/ 2>/dev/null || true
+          echo '#include <bitcoin_key_utils.h>' | clang++-18 -std=c++23 -Iinclude -x c++ -fsyntax-only - && echo HDR-ok || echo HDR-broken
+          printf '#include <expected>\n#include <algorithm>\n' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo EXPALG-ok || echo EXPALG-broken
+          ccache --version | head -1
+          CCACHE_DISABLE=1 clang++-18 -std=c++23 -Iinclude -isystem external/bitcoin-core -fsyntax-only src/wallet.cpp && echo WALLET-nocache-ok || echo WALLET-nocache-broken
+          clang++-18 -std=c++23 -Iinclude -isystem external/bitcoin-core -fsyntax-only src/wallet.cpp && echo WALLET-ccache-ok || echo WALLET-ccache-broken
 
       - name: Configure CMake
         run: |
