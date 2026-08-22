@@ -18,6 +18,7 @@ add_executable(bitcoin_key_utils_tests
   test_wallet.cpp
   test_verify.cpp
   test_secret_types.cpp
+  test_taproot.cpp
 )
 
 # Link against your static lib (keeps tests hermetic); secp256k1-wrapper too,
@@ -29,6 +30,7 @@ target_include_directories(bitcoin_key_utils_tests PRIVATE
   ${doctest_SOURCE_DIR}
   ${CMAKE_CURRENT_SOURCE_DIR}
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src
   ${CMAKE_CURRENT_SOURCE_DIR}/../external/bitcoin-core
 )
 

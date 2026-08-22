@@ -119,8 +119,13 @@ namespace Constants {
     inline constexpr uint8_t WIFVersionMainnet = 0x80;
     inline constexpr uint8_t CompressMagic = 0x01;
     inline constexpr uint8_t WitnessVersion0 = 0x00;
+    // P2TR (BIP-341) outputs are witness version 1, encoded per BIP-350
+    // (Bech32m, not Bech32).
+    inline constexpr uint8_t WitnessVersion1 = 0x01;
     inline constexpr size_t PrivateKeySize = 32;
     inline constexpr size_t Hash160Size = 20;
+    // BIP-340 x-only public key: the 32-byte X coordinate of an even-Y point.
+    inline constexpr size_t XOnlyPubKeySize = 32;
     // Recognized only to reject uncompressed WIFs with a precise error —
     // not latent support; do not re-enable acceptance.
     inline constexpr size_t WIFPayloadUncompressed = 33;  // version + key
@@ -135,6 +140,7 @@ enum class ErrorCode {
     Base58CheckDecodingFailed,
     EmptyData,
     InvalidPubKeyHashSize,
+    InvalidXOnlyPubKeySize,
     Bech32BitConversionFailed,
     InvalidWIFLength,
     InvalidCompressionFlag,
@@ -142,7 +148,8 @@ enum class ErrorCode {
     KeyGenerationFailed,
     InvalidPrivateKeyValue,
     SelfCheckFailed,
-    UncompressedWIFNotSupported
+    UncompressedWIFNotSupported,
+    TaprootTweakFailed
 };
 
 struct Error {
@@ -189,15 +196,31 @@ struct DecodedWIF {
  */
 [[nodiscard]] std::expected<std::string, Error> GenerateP2WPKHAddress(std::span<const uint8_t> pubKeyHash);
 
+/**
+ * @brief Generate a mainnet P2TR (Taproot) address from a BIP-341 output key.
+ *
+ * Accepts any 32-byte x-only output key — the tweaked key of a single-key
+ * (BIP-86) wallet, a MuSig2 aggregate, or anything else. Encoded per BIP-350
+ * as Bech32m with witness version 1.
+ * @param outputXOnlyKey 32-byte x-only Taproot output key.
+ * @return The Bech32m encoded bc1p... address string if succesfull, otherwise Error.
+ */
+[[nodiscard]] std::expected<std::string, Error> GenerateP2TRAddress(std::span<const uint8_t> outputXOnlyKey);
+
 
 /**
  * @brief A mainnet, compressed key pair with all derived artifacts. Move-only.
  *
  * Obtained via generate, fromPrivateKey, or fromWIF. All derived artifacts
- * (pubkey, hash160, WIF, P2WPKH address) are computed and self-checked once
- * at construction; accessors return those exact cached bytes, and verify()
- * re-runs the full self-check on demand. Accessors must not be called on a
- * moved-from Wallet.
+ * (pubkey, hash160, WIF, P2WPKH address, Taproot output key, P2TR address)
+ * are computed and self-checked once at construction; accessors return those
+ * exact cached bytes, and verify() re-runs the full self-check on demand.
+ * Accessors must not be called on a moved-from Wallet.
+ *
+ * The Taproot artifacts follow BIP-86: the internal x-only key of the
+ * wallet's own private key, tweaked with tagged_hash("TapTweak", xonly)
+ * and no script tree. The tweaked *private* key is deliberately not
+ * computed or stored — this library performs no signing.
  */
 class Wallet {
 public:
@@ -251,6 +274,10 @@ public:
     [[nodiscard]] const SecretString& wif() const noexcept;
     /** @brief Mainnet P2WPKH (bech32) address. */
     [[nodiscard]] const std::string& p2wpkhAddress() const noexcept;
+    /** @brief 32-byte BIP-341 tweaked output key (BIP-86 tweak, no script tree). */
+    [[nodiscard]] std::span<const uint8_t> taprootOutputKey() const noexcept;
+    /** @brief Mainnet P2TR (bech32m) address of taprootOutputKey(). */
+    [[nodiscard]] const std::string& taprootAddress() const noexcept;
 
 private:
     struct Impl;

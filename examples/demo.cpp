@@ -49,6 +49,10 @@ void PrintWallet(const Wallet& wallet) {
               << std::string_view(wallet.wif()) << std::endl;
     std::cout << std::setw(labelWidth) << "P2WPKH Address (Bech32):"
               << wallet.p2wpkhAddress() << std::endl;
+    std::cout << std::setw(labelWidth) << "Taproot Output Key (x-only, Hex):"
+              << BytesToHex(wallet.taprootOutputKey()) << std::endl;
+    std::cout << std::setw(labelWidth) << "P2TR Address (Bech32m):"
+              << wallet.taprootAddress() << std::endl;
     std::cout << std::setw(labelWidth) << "Self-check:"
               << (wallet.verify() ? "OK" : "FAILED") << std::endl;
 }

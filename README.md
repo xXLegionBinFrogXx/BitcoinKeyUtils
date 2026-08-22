@@ -6,8 +6,9 @@
 # bitcoin-key-utils
 
 C++23 library for Bitcoin key material. Deliberately narrow: mainnet only,
-compressed keys only, P2WPKH (bech32) addresses only. Anything else (testnet
-WIFs, uncompressed WIFs) is recognized and rejected with a precise error.
+compressed keys only, P2WPKH (bech32) and P2TR (bech32m, BIP-86 key path)
+addresses. Anything else (testnet WIFs, uncompressed WIFs) is recognized and
+rejected with a precise error.
 
 Built on curated Bitcoin Core sources (Base58, Bech32, SHA256, RIPEMD160) and
 [secp256k1-wrapper](https://github.com/xXLegionBinFrogXx/secp256k1-wrapper)
@@ -45,14 +46,19 @@ if (w) {
     w->publicKey();       // 33-byte compressed span
     w->hash160();         // 20-byte span
     w->wif();             // mainnet compressed WIF
-    w->p2wpkhAddress();   // bc1... address
+    w->p2wpkhAddress();   // bc1q... address
+    w->taprootOutputKey();// 32-byte BIP-341 output key (BIP-86 tweak)
+    w->taprootAddress();  // bc1p... address (bech32m)
     w->verify();          // re-runs the full self-check (pre-print gate)
 }
 ```
 
 All artifacts are derived and self-checked at construction; a `Wallet` that
 fails its self-check is never handed out. Lower-level pieces (`EncodeWIF`,
-`DecodeWIF`, `HashRIPEMD160SHA256`, `GenerateP2WPKHAddress`) are also public.
+`DecodeWIF`, `HashRIPEMD160SHA256`, `GenerateP2WPKHAddress`,
+`GenerateP2TRAddress`) are also public. `GenerateP2TRAddress` accepts any
+32-byte x-only output key — BIP-86 wallets, MuSig2 aggregates, or your own
+tweaks.
 
 All fallible functions return `std::expected<T, Error>`; `Error::code` is an
 `ErrorCode` enum (see `include/bitcoin_key_utils.h`) and `Error::message`

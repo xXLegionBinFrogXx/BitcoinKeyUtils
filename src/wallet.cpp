@@ -1,4 +1,5 @@
 #include "bitcoin_key_utils.h"
+#include "taproot_detail.h"
 
 #include "bech32.h"
 #include "util/strencodings.h"
@@ -16,6 +17,10 @@ struct Wallet::Impl {
     std::vector<uint8_t> hash160;
     SecretString wif;
     std::string p2wpkh;
+    // Taproot artifacts (BIP-86 key path): all public data, no secrets.
+    std::vector<uint8_t> xonly;
+    std::vector<uint8_t> tapOut;
+    std::string p2tr;
 };
 
 // Derives all remaining artifacts from the key pair, then runs the same
@@ -38,6 +43,34 @@ std::expected<Wallet, Error> Wallet::finishConstruction(std::unique_ptr<Impl> im
         return std::unexpected(p2wpkh.error());
     }
     impl->p2wpkh = std::move(*p2wpkh);
+
+    // Taproot, BIP-86 key path: internal x-only key -> TapTweak -> output key.
+    impl->xonly.resize(SECP256K1_WRAPPER_XONLY_PUBKEY_SIZE);
+    int rc = secp256k1_wrapper_derive_xonly_pubkey(impl->priv.data(), impl->xonly.data(),
+                                                   SECP256K1_WRAPPER_XONLY_PUBKEY_SIZE);
+    if (rc == -7) {
+        return std::unexpected(Error{ErrorCode::InvalidPrivateKeyValue,
+            "Private key out of range: must be in [1, n-1]"});
+    }
+    if (rc != 0) {
+        return std::unexpected(Error{ErrorCode::KeyGenerationFailed,
+            "secp256k1_wrapper_derive_xonly_pubkey failed with code " + std::to_string(rc)});
+    }
+
+    const auto tweak = detail::ComputeTapTweak(impl->xonly);
+    impl->tapOut.resize(SECP256K1_WRAPPER_XONLY_PUBKEY_SIZE);
+    rc = secp256k1_wrapper_taproot_tweak_pubkey(impl->xonly.data(), tweak.data(),
+                                                impl->tapOut.data(), SECP256K1_WRAPPER_XONLY_PUBKEY_SIZE);
+    if (rc != 0) {
+        return std::unexpected(Error{ErrorCode::TaprootTweakFailed,
+            "secp256k1_wrapper_taproot_tweak_pubkey failed with code " + std::to_string(rc)});
+    }
+
+    auto p2tr = GenerateP2TRAddress(impl->tapOut);
+    if (!p2tr) {
+        return std::unexpected(p2tr.error());
+    }
+    impl->p2tr = std::move(*p2tr);
 
     Wallet wallet(std::move(impl));
     if (auto ok = wallet.verify(); !ok) {
@@ -149,6 +182,43 @@ std::expected<void, Error> Wallet::verify() const {
             "Wallet self-check failed: P2WPKH witness program mismatch"});
     }
 
+    // Taproot: re-derive the x-only internal key, recompute the tweak, and
+    // re-apply it; every artifact must reproduce from the private key alone.
+    std::vector<uint8_t> reXonly(SECP256K1_WRAPPER_XONLY_PUBKEY_SIZE);
+    if (secp256k1_wrapper_derive_xonly_pubkey(impl.priv.data(), reXonly.data(),
+                                              SECP256K1_WRAPPER_XONLY_PUBKEY_SIZE) != 0 ||
+        reXonly != impl.xonly) {
+        return std::unexpected(Error{ErrorCode::SelfCheckFailed,
+            "Wallet self-check failed: x-only pubkey re-derivation mismatch"});
+    }
+
+    const auto reTweak = detail::ComputeTapTweak(reXonly);
+    std::vector<uint8_t> reTapOut(SECP256K1_WRAPPER_XONLY_PUBKEY_SIZE);
+    if (secp256k1_wrapper_taproot_tweak_pubkey(reXonly.data(), reTweak.data(),
+                                               reTapOut.data(),
+                                               SECP256K1_WRAPPER_XONLY_PUBKEY_SIZE) != 0 ||
+        reTapOut != impl.tapOut) {
+        return std::unexpected(Error{ErrorCode::SelfCheckFailed,
+            "Wallet self-check failed: Taproot output key mismatch"});
+    }
+
+    // P2TR inverse: witness v1 programs must be BECH32M, never BECH32
+    // (BIP-350) — the mirror image of the P2WPKH check above.
+    auto trDec = bech32::Decode(impl.p2tr);
+    if (trDec.encoding != bech32::Encoding::BECH32M || trDec.hrp != Constants::Bech32MainnetHRP ||
+        trDec.data.empty() || trDec.data[0] != Constants::WitnessVersion1) {
+        return std::unexpected(Error{ErrorCode::SelfCheckFailed,
+            "Wallet self-check failed: P2TR address decode mismatch"});
+    }
+    // false: padding must not be permitted converting 5-bit groups back to bytes
+    std::vector<uint8_t> trProgram;
+    if (!ConvertBits<5, 8, false>([&](int v) { trProgram.push_back(static_cast<uint8_t>(v)); },
+                                  trDec.data.begin() + 1, trDec.data.end()) ||
+        trProgram.size() != Constants::XOnlyPubKeySize || trProgram != impl.tapOut) {
+        return std::unexpected(Error{ErrorCode::SelfCheckFailed,
+            "Wallet self-check failed: P2TR witness program mismatch"});
+    }
+
     return {};
 }
 
@@ -162,5 +232,7 @@ std::span<const uint8_t> Wallet::publicKey() const noexcept { return impl_->pub;
 std::span<const uint8_t> Wallet::hash160() const noexcept { return impl_->hash160; }
 const SecretString& Wallet::wif() const noexcept { return impl_->wif; }
 const std::string& Wallet::p2wpkhAddress() const noexcept { return impl_->p2wpkh; }
+std::span<const uint8_t> Wallet::taprootOutputKey() const noexcept { return impl_->tapOut; }
+const std::string& Wallet::taprootAddress() const noexcept { return impl_->p2tr; }
 
 }

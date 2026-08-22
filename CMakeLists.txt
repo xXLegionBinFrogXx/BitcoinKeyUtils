@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Project definition
-project(bitcoin_key_utils VERSION 3.0.0 LANGUAGES CXX)
+project(bitcoin_key_utils VERSION 3.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(FetchContent)
@@ -22,10 +22,12 @@ set(BITCOIN_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/bitcoin-core")
 set(UPDATE_SCRIPT   "${CMAKE_CURRENT_SOURCE_DIR}/scripts/update_bitcoin_core.sh")
 
 # Add the secp256k1-wrapper library
+# Pinned to a commit on the taproot branch (x-only keys + BIP-341 tweak).
+# Move to the next stable tag once it is released.
 FetchContent_Declare(
     secp256k1-wrapper
     GIT_REPOSITORY https://github.com/xXLegionBinFrogXx/secp256k1-wrapper.git
-    GIT_TAG v2.1.0
+    GIT_TAG 082186021049deb27ac6793127be4b66bcc274d8
 )
 
 # Wrapper options are namespaced (SECP256K1_WRAPPER_*) and its library type
@@ -56,6 +58,10 @@ add_library(bitcoin_core_vendored OBJECT
     external/bitcoin-core/crypto/hex_base.cpp
     external/bitcoin-core/crypto/ripemd160.cpp
     external/bitcoin-core/util/strencodings.cpp
+    # Taproot: Core's TaggedHash() plus its HMAC-SHA512/SHA-512 dependencies.
+    external/bitcoin-core/hash.cpp
+    external/bitcoin-core/crypto/hmac_sha512.cpp
+    external/bitcoin-core/crypto/sha512.cpp
 )
 set_target_properties(bitcoin_core_vendored PROPERTIES
     POSITION_INDEPENDENT_CODE ON

@@ -49,6 +49,14 @@ FILES=(
   "src/compat/assumptions.h"
   "src/compat/cpuid.h"
   "src/attributes.h"
+
+  # Taproot (BIP-341): Core's TaggedHash() implementation and its deps.
+  # hash.cpp also carries BIP32Hash/MurmurHash3, which pull HMAC-SHA512.
+  "src/hash.cpp"
+  "src/crypto/hmac_sha512.h"
+  "src/crypto/hmac_sha512.cpp"
+  "src/crypto/sha512.h"
+  "src/crypto/sha512.cpp"
   
   "COPYING"    # MIT license
 )

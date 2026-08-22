@@ -1,10 +1,12 @@
 #include "bitcoin_key_utils.h"
+#include "taproot_detail.h"
 #include <secp256k1_wrapper.h>
 #include <array>
 #include <cassert>
 #include <string>
 #include "base58.h"
 #include "bech32.h"
+#include "hash.h"
 #include "crypto/sha256.h"
 #include "crypto/ripemd160.h"
 #include "util/strencodings.h"
@@ -40,6 +42,20 @@ struct StringWiper {
         if (!buf.empty()) secp256k1_wrapper_memzero(buf.data(), buf.size());
     }
 };
+}
+
+namespace detail {
+
+std::array<uint8_t, Constants::XOnlyPubKeySize>
+ComputeTapTweak(std::span<const uint8_t> xonlyInternalKey) {
+    HashWriter writer = TaggedHash("TapTweak");
+    writer.write(MakeByteSpan(xonlyInternalKey));
+    const uint256 digest = writer.GetSHA256();
+    std::array<uint8_t, Constants::XOnlyPubKeySize> tweak;
+    std::ranges::copy(digest.begin(), digest.end(), tweak.begin());
+    return tweak;
+}
+
 }
 
 std::expected<SecretString, Error> EncodeWIF(std::span<const uint8_t> privateKey) {
@@ -186,6 +202,44 @@ std::expected<std::string, Error> GenerateP2WPKHAddress(std::span<const uint8_t>
     // by here the HRP is the "bc" constant and data is 33 validated 5-bit
     // values. An empty result would mean the vendored bech32 implementation is
     // broken — a bug to fail on, not an error a caller could handle.
+    assert(!address.empty());
+
+    return address;
+}
+
+std::expected<std::string, Error> GenerateP2TRAddress(std::span<const uint8_t> outputXOnlyKey) {
+    if (outputXOnlyKey.size() != Constants::XOnlyPubKeySize) {
+        return std::unexpected(Error{ErrorCode::InvalidXOnlyPubKeySize,
+            "Invalid x-only output key size: " + std::to_string(outputXOnlyKey.size()) +
+                ", expected: " + std::to_string(Constants::XOnlyPubKeySize)});
+    }
+
+    // 256 bits / 5 bits per value = 51.2 -> 52 values, plus the witness
+    // version byte (unlike the 20-byte P2WPKH path, this is not exact)
+    constexpr size_t WitnessProgram5Bit = 52;
+
+    std::vector<uint8_t> conv_data;
+    conv_data.reserve(WitnessProgram5Bit);
+    const auto success = ConvertBits<8, 5, true>([&](int v) { conv_data.push_back(static_cast<uint8_t>(v)); }, outputXOnlyKey.begin(), outputXOnlyKey.end());
+    if (!success) {
+        return std::unexpected(Error{ErrorCode::Bech32BitConversionFailed,"Failed to convert bits for Bech32m encoding"});
+    }
+
+    if (conv_data.size() != WitnessProgram5Bit) {
+        return std::unexpected(Error{ErrorCode::Bech32BitConversionFailed,
+            "Invalid number of 5-bit values after conversion: " + std::to_string(conv_data.size()) +
+                ", expected: " + std::to_string(WitnessProgram5Bit)});
+    }
+
+    std::vector<uint8_t> data;
+    data.reserve(WitnessProgram5Bit + 1);
+    data.push_back(Constants::WitnessVersion1); // must be integer 1, not '1'
+    data.insert(data.end(), conv_data.begin(), conv_data.end());
+
+    // Same unchecked-charset reasoning as the P2WPKH path above: ConvertBits
+    // masks every value to 5 bits and WitnessVersion1 is 1 (< 32).
+    const std::string hrp{Constants::Bech32MainnetHRP};
+    std::string address = bech32::Encode(bech32::Encoding::BECH32M, hrp, data);
     assert(!address.empty());
 
     return address;
