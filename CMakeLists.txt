@@ -13,6 +13,7 @@ option(BUILD_TESTS "Build tests" OFF)
 option(BUILD_EXAMPLES "Build example program" ON)
 option(BUILD_SHARED "Build shared library" ON)
 option(BUILD_STATIC "Build static library" ON)
+option(WARNINGS_AS_ERRORS "Compile this project's sources with -Werror" ON)
 
 # Set C++ standard
 set(CMAKE_CXX_STANDARD 23)
@@ -22,11 +23,11 @@ set(BITCOIN_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/bitcoin-core")
 set(UPDATE_SCRIPT   "${CMAKE_CURRENT_SOURCE_DIR}/scripts/update_bitcoin_core.sh")
 
 # Add the secp256k1-wrapper library
-# v3.0.0: x-only keys (BIP-340) and TapTweak (BIP-341) support.
+# Pinned to the full SHA of tag v3.0.0 (x-only keys, BIP-341 tweak).
 FetchContent_Declare(
     secp256k1-wrapper
     GIT_REPOSITORY https://github.com/xXLegionBinFrogXx/secp256k1-wrapper.git
-    GIT_TAG v3.0.0
+    GIT_TAG 67358d71c0a874aac82c27d212f274b93a8a4b1c
 )
 
 # Wrapper options are namespaced (SECP256K1_WRAPPER_*) and its library type
@@ -96,15 +97,34 @@ function(add_bitcoin_key_utils_library name type)
     )
   endif()
 
-  # PUBLIC: only this project's header. PRIVATE: Core headers for src/*.cpp.
-
+  # PUBLIC: only this project's header. A separate SYSTEM PRIVATE call keeps
+  # vendored Core header noise out of our -Werror.
   target_include_directories(${name}
     PUBLIC
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
         "$<INSTALL_INTERFACE:include>"
-    PRIVATE
-        "${BITCOIN_CORE_DIR}"
   )
+  target_include_directories(${name} SYSTEM PRIVATE
+      "${BITCOIN_CORE_DIR}"
+  )
+
+  # Strict warnings for this project's own sources only.
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(${name} PRIVATE
+        -Wall -Wextra -Wpedantic
+        $<$<BOOL:${WARNINGS_AS_ERRORS}>:-Werror>
+    )
+  endif()
+
+  # Shared builds export exactly the BitcoinKeyUtils namespace (linker-level
+  # allowlist); everything else — vendored Core, wrapper internals — stays
+  # local. --no-undefined keeps the DSO self-contained at link time.
+  if(type STREQUAL "SHARED" AND UNIX AND NOT APPLE)
+    target_link_options(${name} PRIVATE
+        "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/cmake/export.map"
+        "-Wl,--no-undefined"
+    )
+  endif()
 
   target_sources(${name}
       PUBLIC
@@ -141,6 +161,12 @@ if(BUILD_EXAMPLES)
 
   add_executable(demo examples/demo.cpp)
   target_link_libraries(demo PRIVATE ${DEMO_LIB})
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(demo PRIVATE
+        -Wall -Wextra -Wpedantic
+        $<$<BOOL:${WARNINGS_AS_ERRORS}>:-Werror>
+    )
+  endif()
   set_target_properties(demo PROPERTIES
       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
   )
@@ -175,6 +201,12 @@ install(
     NAMESPACE bitcoin_key_utils::
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/bitcoin_key_utils
 )
+
+# Licenses: ours plus the vendored Bitcoin Core snapshot's.
+install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES external/bitcoin-core/COPYING
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}
+        RENAME LICENSE-bitcoin-core)
 
 include(CMakePackageConfigHelpers)
 write_basic_package_version_file(

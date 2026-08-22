@@ -74,6 +74,16 @@ explains the failure.
 - `examples/demo.cpp` usage demo
 - `tests/` doctest suite (`test_wif`, `test_hash_address`, `test_wallet`, `test_verify`)
 
+## Failure behavior
+
+All fallible operations return `std::expected<T, Error>` — no exceptions cross
+the public API, and no partial output is produced: a `Wallet` that fails any
+self-check is never returned, and failed address/WIF operations yield no
+string. Out-of-memory surfaces as `std::bad_alloc` (allocation is not
+handled specially). A handful of impossible states (e.g. the vendored bech32
+encoder returning empty for validated input) fail fast via `assert()` —
+reaching one means a broken build, not a recoverable condition.
+
 ## License
 
 MIT. Incorporates MIT-licensed code from Bitcoin Core.
