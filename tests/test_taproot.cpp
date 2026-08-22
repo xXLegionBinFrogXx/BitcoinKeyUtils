@@ -12,10 +12,16 @@
 #include <string>
 #include <vector>
 
-// Official BIP-341 wallet test vectors (wallet-test-vectors.json), key path
-// spend with merkleRoot = null — i.e. the BIP-86 single-key shape this
-// library implements. Every constant below comes from the BIP, nothing here
-// is computed by the code under test.
+// Official BIP-341 wallet test vectors (key path spend with merkleRoot =
+// null — i.e. the BIP-86 single-key shape this library implements). Every
+// constant below comes from the BIP, nothing here is computed by the code
+// under test.
+//
+// Provenance:
+//   source : https://github.com/bitcoin/bips  bip-0341/wallet-test-vectors.json
+//   commit : master as of 2026-08-22 (file content is frozen into the
+//            constants below, so upstream edits cannot silently drift us)
+//   sha256 : 403e19fb81dd1f31e745699216308f61fb403774b2aafa87b631b8f7c042d37f
 namespace {
 
 constexpr const char* VecPrivkey = "6b973d88838f27366ed61c9ad6367663045cb456e28335c109e30717ae0c6baa";

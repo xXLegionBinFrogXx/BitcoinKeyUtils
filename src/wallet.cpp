@@ -57,7 +57,7 @@ std::expected<Wallet, Error> Wallet::finishConstruction(std::unique_ptr<Impl> im
             "secp256k1_wrapper_derive_xonly_pubkey failed with code " + std::to_string(rc)});
     }
 
-    const auto tweak = detail::ComputeTapTweak(impl->xonly);
+    const auto tweak = bitcoin_key_utils_detail::ComputeTapTweak(impl->xonly);
     impl->tapOut.resize(SECP256K1_WRAPPER_XONLY_PUBKEY_SIZE);
     rc = secp256k1_wrapper_taproot_tweak_pubkey(impl->xonly.data(), tweak.data(),
                                                 impl->tapOut.data(), SECP256K1_WRAPPER_XONLY_PUBKEY_SIZE);
@@ -192,7 +192,7 @@ std::expected<void, Error> Wallet::verify() const {
             "Wallet self-check failed: x-only pubkey re-derivation mismatch"});
     }
 
-    const auto reTweak = detail::ComputeTapTweak(reXonly);
+    const auto reTweak = bitcoin_key_utils_detail::ComputeTapTweak(reXonly);
     std::vector<uint8_t> reTapOut(SECP256K1_WRAPPER_XONLY_PUBKEY_SIZE);
     if (secp256k1_wrapper_taproot_tweak_pubkey(reXonly.data(), reTweak.data(),
                                                reTapOut.data(),

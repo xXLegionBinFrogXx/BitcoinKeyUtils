@@ -11,6 +11,22 @@
 #include "crypto/ripemd160.h"
 #include "util/strencodings.h"
 
+// Defined before the project namespace opens so it lands at global scope,
+// matching the declaration in taproot_detail.h.
+namespace bitcoin_key_utils_detail {
+
+std::array<uint8_t, BitcoinKeyUtils::Constants::XOnlyPubKeySize>
+ComputeTapTweak(std::span<const uint8_t> xonlyInternalKey) {
+    HashWriter writer = TaggedHash("TapTweak");
+    writer.write(MakeByteSpan(xonlyInternalKey));
+    const uint256 digest = writer.GetSHA256();
+    std::array<uint8_t, BitcoinKeyUtils::Constants::XOnlyPubKeySize> tweak;
+    std::ranges::copy(digest.begin(), digest.end(), tweak.begin());
+    return tweak;
+}
+
+}
+
 namespace BitcoinKeyUtils {
 
 namespace {
@@ -42,20 +58,6 @@ struct StringWiper {
         if (!buf.empty()) secp256k1_wrapper_memzero(buf.data(), buf.size());
     }
 };
-}
-
-namespace detail {
-
-std::array<uint8_t, Constants::XOnlyPubKeySize>
-ComputeTapTweak(std::span<const uint8_t> xonlyInternalKey) {
-    HashWriter writer = TaggedHash("TapTweak");
-    writer.write(MakeByteSpan(xonlyInternalKey));
-    const uint256 digest = writer.GetSHA256();
-    std::array<uint8_t, Constants::XOnlyPubKeySize> tweak;
-    std::ranges::copy(digest.begin(), digest.end(), tweak.begin());
-    return tweak;
-}
-
 }
 
 std::expected<SecretString, Error> EncodeWIF(std::span<const uint8_t> privateKey) {

@@ -68,7 +68,7 @@ std::expected<void, BitcoinKeyUtils::Error> TestVerifyArtifacts(
             "Wallet self-check failed: x-only pubkey re-derivation mismatch"});
     }
 
-    const auto reTweak = detail::ComputeTapTweak(reXonly);
+    const auto reTweak = bitcoin_key_utils_detail::ComputeTapTweak(reXonly);
     std::vector<uint8_t> reTapOut(SECP256K1_WRAPPER_XONLY_PUBKEY_SIZE);
     if (secp256k1_wrapper_taproot_tweak_pubkey(reXonly.data(), reTweak.data(),
                                                reTapOut.data(),
