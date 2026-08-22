@@ -130,12 +130,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Install toolchain (clang, ninja, ccache)
+      - name: Install toolchain (clang-18, ninja, ccache)
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang ninja-build ccache
-          echo "CC=clang"   >> $GITHUB_ENV
-          echo "CXX=clang++" >> $GITHUB_ENV
+          sudo apt-get install -y clang-18 ninja-build ccache
+          echo "CC=clang-18"   >> $GITHUB_ENV
+          echo "CXX=clang++-18" >> $GITHUB_ENV
 
       - name: Cache ccache
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
