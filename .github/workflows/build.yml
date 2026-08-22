@@ -130,10 +130,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Install toolchain (clang-18, ninja, ccache)
+      - name: Install toolchain (clang-18 + libc++, ninja, ccache)
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-18 ninja-build ccache
+          sudo apt-get install -y clang-18 libc++-18-dev libc++abi-18-dev ninja-build ccache
           echo "CC=clang-18"   >> $GITHUB_ENV
           echo "CXX=clang++-18" >> $GITHUB_ENV
 
@@ -147,10 +147,11 @@ jobs:
 
       - name: Debug toolchain facts
         run: |
-          printf '#include <algorithm>\n#include <expected>\n#include <memory>\n#include <ranges>\n' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo G1-ok || echo G1-broken
-          printf '#include <span>\n#include <string>\n#include <string_view>\n#include <utility>\n' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo G2-ok || echo G2-broken
-          printf '#include <algorithm>\n#include <expected>\n#include <memory>\n#include <ranges>\n#include <span>\n#include <string>\n#include <string_view>\n#include <utility>\n#include <vector>\n#include <cstdint>\n#include <cstddef>\n' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo FULL-ok || echo FULL-broken
-          printf '#include <expected>\n#include <ranges>\n' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo EXPRNG-ok || echo EXPRNG-broken
+          echo "-- libstdc++ (default):"
+          clang++-18 -std=c++23 -x c++ -dM -E /dev/null | grep -E "__cpp_concepts" || true
+          printf '#include <expected>\nstd::expected<int,int> e;\n' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo LIBSTDCXX-expected-ok || echo LIBSTDCXX-expected-BROKEN
+          echo "-- libc++:"
+          printf '#include <expected>\nstd::expected<int,int> e;\n' | clang++-18 -std=c++23 -stdlib=libc++ -x c++ -fsyntax-only - && echo LIBCXX-expected-ok || echo LIBCXX-expected-BROKEN
 
       - name: Configure CMake
         run: |
@@ -164,9 +165,9 @@ jobs:
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
-            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
-            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
-            -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined"
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++ -fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -fsanitize=address,undefined" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-stdlib=libc++ -fsanitize=address,undefined"
 
       - name: Build
         run: cmake --build build --config ${{ env.BUILD_TYPE }}
