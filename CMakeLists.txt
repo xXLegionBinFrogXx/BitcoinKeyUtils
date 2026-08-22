@@ -22,6 +22,17 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(BITCOIN_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/bitcoin-core")
 set(UPDATE_SCRIPT   "${CMAKE_CURRENT_SOURCE_DIR}/scripts/update_bitcoin_core.sh")
 
+# Sanitized builds get special linkage treatment below: clang links its
+# sanitizer runtimes statically into executables only, so a sanitized shared
+# library legitimately has undefined __asan_*/__ubsan_* references.
+string(FIND "${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS}" "-fsanitize" _sanitizer_flag_pos)
+if(_sanitizer_flag_pos EQUAL -1)
+  set(SANITIZED_BUILD FALSE)
+else()
+  set(SANITIZED_BUILD TRUE)
+  message(STATUS "Sanitizer flags detected: relaxing shared-library link checks")
+endif()
+
 # Add the secp256k1-wrapper library
 # Pinned to the full SHA of tag v3.0.0 (x-only keys, BIP-341 tweak).
 FetchContent_Declare(
@@ -118,12 +129,15 @@ function(add_bitcoin_key_utils_library name type)
 
   # Shared builds export exactly the BitcoinKeyUtils namespace (linker-level
   # allowlist); everything else — vendored Core, wrapper internals — stays
-  # local. --no-undefined keeps the DSO self-contained at link time.
+  # local. --no-undefined keeps the DSO self-contained, but only makes sense
+  # outside sanitized builds (see SANITIZED_BUILD above).
   if(type STREQUAL "SHARED" AND UNIX AND NOT APPLE)
     target_link_options(${name} PRIVATE
         "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/cmake/export.map"
-        "-Wl,--no-undefined"
     )
+    if(NOT SANITIZED_BUILD)
+      target_link_options(${name} PRIVATE "-Wl,--no-undefined")
+    endif()
   endif()
 
   target_sources(${name}

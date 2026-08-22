@@ -145,14 +145,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-clang-ccache-asan-
 
-      - name: Debug toolchain facts
-        run: |
-          echo "-- libstdc++ (default):"
-          clang++-18 -std=c++23 -x c++ -dM -E /dev/null | grep -E "__cpp_concepts" || true
-          printf '#include <expected>\nstd::expected<int,int> e;\n' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo LIBSTDCXX-expected-ok || echo LIBSTDCXX-expected-BROKEN
-          echo "-- libc++:"
-          printf '#include <expected>\nstd::expected<int,int> e;\n' | clang++-18 -std=c++23 -stdlib=libc++ -x c++ -fsyntax-only - && echo LIBCXX-expected-ok || echo LIBCXX-expected-BROKEN
-
       - name: Configure CMake
         run: |
           cmake -S . -B build -G Ninja \
