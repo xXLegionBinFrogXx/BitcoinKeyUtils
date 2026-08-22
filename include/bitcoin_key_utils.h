@@ -60,6 +60,13 @@ public:
         return std::span<const uint8_t>(v_.data(), v_.size());
     }
 
+    // Exact-match overload: without it, SecretBytes == SecretBytes goes
+    // through the span conversion below and becomes an ambiguous
+    // reversed-candidate comparison under C++20 rules (GCC 13 errors).
+    friend bool operator==(const SecretBytes& a, const SecretBytes& b) noexcept {
+        return std::ranges::equal(std::span<const uint8_t>(a), std::span<const uint8_t>(b));
+    }
+
     friend bool operator==(const SecretBytes& a, std::span<const uint8_t> b) noexcept {
         return std::ranges::equal(std::span<const uint8_t>(a), b);
     }

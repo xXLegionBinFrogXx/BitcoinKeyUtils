@@ -99,6 +99,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
             -DBUILD_TESTS=ON \
             -DBUILD_EXAMPLES=ON \
+            -DSECP256K1_WRAPPER_ENABLE_SANITIZERS=ON \
             -DCMAKE_C_COMPILER=${{ env.CC }} \
             -DCMAKE_CXX_COMPILER=${{ env.CXX }} \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
@@ -150,6 +151,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
             -DBUILD_TESTS=ON \
             -DBUILD_EXAMPLES=ON \
+            -DSECP256K1_WRAPPER_ENABLE_SANITIZERS=ON \
             -DCMAKE_C_COMPILER=${{ env.CC }} \
             -DCMAKE_CXX_COMPILER=${{ env.CXX }} \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
