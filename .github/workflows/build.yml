@@ -147,11 +147,10 @@ jobs:
 
       - name: Debug toolchain facts
         run: |
-          echo '#include <bitcoin_key_utils.h>' | clang++-18 -std=c++23 -Iinclude -x c++ -fsyntax-only - && echo HDR-ok || echo HDR-broken
-          printf '#include <expected>\n#include <algorithm>\n' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo EXPALG-ok || echo EXPALG-broken
-          ccache --version | head -1
-          CCACHE_DISABLE=1 clang++-18 -std=c++23 -Iinclude -isystem external/bitcoin-core -fsyntax-only src/wallet.cpp && echo WALLET-nocache-ok || echo WALLET-nocache-broken
-          clang++-18 -std=c++23 -Iinclude -isystem external/bitcoin-core -fsyntax-only src/wallet.cpp && echo WALLET-ccache-ok || echo WALLET-ccache-broken
+          printf '#include <algorithm>\n#include <expected>\n#include <memory>\n#include <ranges>\n' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo G1-ok || echo G1-broken
+          printf '#include <span>\n#include <string>\n#include <string_view>\n#include <utility>\n' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo G2-ok || echo G2-broken
+          printf '#include <algorithm>\n#include <expected>\n#include <memory>\n#include <ranges>\n#include <span>\n#include <string>\n#include <string_view>\n#include <utility>\n#include <vector>\n#include <cstdint>\n#include <cstddef>\n' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo FULL-ok || echo FULL-broken
+          printf '#include <expected>\n#include <ranges>\n' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo EXPRNG-ok || echo EXPRNG-broken
 
       - name: Configure CMake
         run: |
