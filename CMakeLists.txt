@@ -22,12 +22,11 @@ set(BITCOIN_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/bitcoin-core")
 set(UPDATE_SCRIPT   "${CMAKE_CURRENT_SOURCE_DIR}/scripts/update_bitcoin_core.sh")
 
 # Add the secp256k1-wrapper library
-# Pinned to a commit on the taproot branch (x-only keys + BIP-341 tweak).
-# Move to the next stable tag once it is released.
+# v3.0.0: x-only keys (BIP-340) and TapTweak (BIP-341) support.
 FetchContent_Declare(
     secp256k1-wrapper
     GIT_REPOSITORY https://github.com/xXLegionBinFrogXx/secp256k1-wrapper.git
-    GIT_TAG 082186021049deb27ac6793127be4b66bcc274d8
+    GIT_TAG v3.0.0
 )
 
 # Wrapper options are namespaced (SECP256K1_WRAPPER_*) and its library type
