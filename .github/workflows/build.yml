@@ -145,6 +145,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-clang-ccache-asan-
 
+      - name: Debug toolchain facts
+        run: |
+          clang++-18 --version | head -1
+          echo | clang++-18 -std=c++23 -dM -E - | grep -E "__cplusplus|_GLIBCXX" || true
+          echo '#include <expected>' | clang++-18 -std=c++23 -x c++ -fsyntax-only - && echo "expected OK" || echo "expected BROKEN"
+          ls /usr/include/c++/ 2>/dev/null || true
+
       - name: Configure CMake
         run: |
           cmake -S . -B build -G Ninja \
